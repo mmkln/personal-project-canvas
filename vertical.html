@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Вертикальні гілки — Простір</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --ink: #1d1d1f;
+      --muted: #77777c;
+      --line: #e5e5e8;
+      --panel: rgba(248, 248, 250, .88);
+      --blue: #0071e3;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; }
+    body { overflow: hidden; color: var(--ink); background: #fff; }
+    button, input, textarea { font: inherit; }
+    button { color: inherit; }
+
+    .app { display: grid; grid-template-rows: 52px minmax(0, 1fr); height: 100%; }
+    .topbar {
+      position: relative; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between;
+      min-width: 0; padding: 6px 10px;
+      border-bottom: 1px solid #e8e8eb; background: rgba(255,255,255,.92);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    }
+    .brand-row { display: flex; align-items: center; min-width: 0; gap: 12px; }
+    h1 { margin: 0; font-size: 19px; line-height: 1; letter-spacing: -.02em; }
+    .view-switch {
+      display: flex; align-items: center; min-width: 0; overflow-x: auto;
+      padding: 2px; border-radius: 11px; background: #eeeeF0; scrollbar-width: none;
+    }
+    .view-switch::-webkit-scrollbar { display: none; }
+    .view-tab {
+      flex: 0 0 auto; padding: 7px 11px; border-radius: 9px;
+      color: #707075; font-size: 13px; font-weight: 650; text-decoration: none;
+      white-space: nowrap;
+    }
+    .view-tab.active { color: var(--ink); background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+
+    .toolbar { display: flex; align-items: center; gap: 6px; }
+    .tool {
+      display: inline-grid; place-items: center; width: 36px; height: 36px;
+      padding: 0; border: 1px solid #e3e3e7; border-radius: 50%; background: #fff;
+      cursor: pointer; transition: background .16s ease, transform .16s ease, opacity .16s ease;
+    }
+    .tool:hover:not(:disabled) { background: #f3f3f5; }
+    .tool:active:not(:disabled) { transform: scale(.96); }
+    .tool:disabled { opacity: .35; cursor: default; }
+    .tool.primary { border-color: var(--blue); color: #fff; background: var(--blue); }
+    .tool svg { width: 17px; height: 17px; }
+
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+    .workspace.has-inspector { grid-template-columns: minmax(0, 1fr) 292px; }
+    .stage { position: relative; min-width: 0; min-height: 0; overflow: auto; background: #fff; }
+    #verticalCanvas { display: block; outline: none; touch-action: pan-x pan-y; }
+
+    .canvas-toolbar {
+      position: absolute; z-index: 10; display: flex; gap: 2px; padding: 4px;
+      border: 1px solid rgba(0,0,0,.09); border-radius: 12px;
+      background: rgba(255,255,255,.94); box-shadow: 0 9px 26px rgba(0,0,0,.13);
+      backdrop-filter: blur(14px); transform: translate(-50%, -100%);
+    }
+    .canvas-toolbar[hidden] { display: none; }
+    .canvas-tool {
+      display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+      border: 0; border-radius: 8px; background: transparent; cursor: pointer;
+    }
+    .canvas-tool:hover { background: #f0f0f2; }
+    .canvas-tool svg { width: 16px; height: 16px; }
+
+    .inspector {
+      display: none; min-height: 0; overflow: auto; padding: 16px;
+      border-left: 1px solid #e8e8eb; background: var(--panel);
+      backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    }
+    .workspace.has-inspector .inspector { display: block; }
+    .inspector-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+    .inspector-head h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
+    .close {
+      width: 30px; height: 30px; border: 0; border-radius: 50%;
+      color: #77777c; background: #e8e8eb; cursor: pointer;
+    }
+    .field { display: grid; gap: 7px; margin-bottom: 14px; }
+    .field label { color: #77777c; font-size: 12px; font-weight: 650; }
+    .field input, .field textarea {
+      width: 100%; padding: 10px 11px; border: 1px solid #d8d8dc; border-radius: 10px;
+      color: var(--ink); background: rgba(255,255,255,.84); outline: none;
+    }
+    .field input:focus, .field textarea:focus { border-color: #8dbff0; box-shadow: 0 0 0 3px rgba(0,113,227,.12); }
+    .field textarea { min-height: 76px; resize: vertical; }
+    .meta { margin: 2px 0 16px; color: #8b8b91; font-size: 12px; line-height: 1.45; }
+    .danger {
+      width: 100%; padding: 10px 12px; border: 1px solid #f0c7ca; border-radius: 10px;
+      color: #c62828; background: rgba(255,255,255,.78); font-weight: 650; cursor: pointer;
+    }
+    .hint {
+      position: fixed; z-index: 8; left: 12px; bottom: 12px; margin: 0; padding: 7px 10px;
+      border: 1px solid #e7e7ea; border-radius: 9px; color: #85858b;
+      background: rgba(255,255,255,.9); box-shadow: 0 4px 18px rgba(0,0,0,.05);
+      font-size: 11px; pointer-events: none;
+    }
+    .toast {
+      position: fixed; z-index: 40; left: 50%; bottom: 22px; padding: 9px 13px;
+      border-radius: 999px; color: #fff; background: rgba(29,29,31,.9);
+      font-size: 12px; opacity: 0; pointer-events: none;
+      transform: translate(-50%, 10px); transition: opacity .16s ease, transform .16s ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 820px) {
+      .app { grid-template-rows: 50px minmax(0, 1fr); }
+      h1 { display: none; }
+      .brand-row { gap: 0; }
+      .view-tab { padding-inline: 9px; }
+      .workspace.has-inspector { grid-template-columns: 1fr; }
+      .workspace.has-inspector .stage { display: none; }
+      .inspector { border-left: 0; }
+      .hint { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand-row">
+        <h1>Простір</h1>
+        <nav class="view-switch" aria-label="Режим відображення">
+          <a class="view-tab" href="index.html">Гілки</a>
+          <a class="view-tab active" href="vertical.html" aria-current="page">Вертикаль</a>
+          <a class="view-tab" href="goalscape.html">Лобі</a>
+          <a class="view-tab" href="space.html">3D</a>
+          <a class="view-tab" href="ultra.html">Ультра</a>
+          <a class="view-tab" href="flows.html">Потоки</a>
+          <a class="view-tab" href="tree.html">Дерево</a>
+          <a class="view-tab" href="board.html">Дошка</a>
+        </nav>
+      </div>
+      <div class="toolbar" aria-label="Дії">
+        <button class="tool primary" id="addRootBtn" type="button" title="Додати кореневий Action" aria-label="Додати кореневий Action">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="tool" id="addChildBtn" type="button" disabled title="Додати дочірній Action" aria-label="Додати дочірній Action">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 5v5c0 3 2 5 5 5h9"/><path d="M15 11l4 4-4 4"/></svg>
+        </button>
+        <button class="tool" id="addNextBtn" type="button" disabled title="Додати наступний Action" aria-label="Додати наступний Action">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="12" r="3"/><circle cx="17" cy="12" r="3"/><path d="M10 12h4"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="workspace" id="workspace">
+      <div class="stage" id="verticalStage">
+        <canvas id="verticalCanvas" tabindex="0" aria-label="Вертикальний вигляд гілок"></canvas>
+        <div class="canvas-toolbar" id="canvasToolbar" hidden>
+          <button class="canvas-tool" id="canvasChildBtn" type="button" title="Дочірній Action" aria-label="Додати дочірній Action">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button class="canvas-tool" id="canvasNextBtn" type="button" title="Наступний Action" aria-label="Додати наступний Action">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="12" r="3"/><path d="M10 12h9m-4-4 4 4-4 4"/></svg>
+          </button>
+          <button class="canvas-tool" id="canvasDetailsBtn" type="button" title="Деталі" aria-label="Відкрити деталі">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <aside class="inspector" id="inspector">
+        <div class="inspector-head">
+          <h2>Action</h2>
+          <button class="close" id="closeInspectorBtn" type="button" aria-label="Закрити">×</button>
+        </div>
+        <div class="field">
+          <label for="actionName">Назва</label>
+          <input id="actionName" type="text" maxlength="64" />
+        </div>
+        <div class="field">
+          <label for="actionResult">Результат</label>
+          <input id="actionResult" type="text" maxlength="120" />
+        </div>
+        <div class="field">
+          <label for="actionNotes">Нотатка</label>
+          <textarea id="actionNotes" maxlength="500"></textarea>
+        </div>
+        <p class="meta" id="actionMeta"></p>
+        <button class="danger" id="deleteActionBtn" type="button">Видалити Action</button>
+      </aside>
+    </section>
+  </main>
+
+  <p class="hint">Час іде зверху вниз · натисніть вузол, щоб керувати Action · перетягніть вузол по вертикалі</p>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="action-graph.js"></script>
+  <script src="graph-projections.js"></script>
+  <script src="workspace-store.js"></script>
+  <script src="vertical-branches.js"></script>
+</body>
+</html>
