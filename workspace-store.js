@@ -7,6 +7,63 @@
   const LEGACY_BRANCH_KEY_V1 = "personal-project-branches-v1";
   const DEFAULT_COLOR = "#6e5ce6";
   const BRIDGE_SCOPE = "personal-workspace-storage";
+  const DEFAULT_WORKSPACE = {
+    version: 1,
+    duration: 12,
+    timelineLabel: "Мій простір",
+    root: {
+      id: "root",
+      name: "Мій простір",
+      color: "#46566f",
+      weight: 100,
+      children: [
+        {
+          id: "digital",
+          name: "Цифрові продукти",
+          color: "#7357e8",
+          weight: 34,
+          progress: 33,
+          next: "Обрати наступний реліз",
+          children: [
+            { id: "workspace", name: "Персональний простір", color: "#7357e8", weight: 58, progress: 46, children: [] },
+            { id: "ai-tool", name: "AI-інструмент", color: "#8e6bef", weight: 42, progress: 22, children: [] }
+          ]
+        },
+        {
+          id: "opportunities",
+          name: "Нові можливості",
+          color: "#13ad9f",
+          weight: 24,
+          progress: 28,
+          children: [
+            { id: "partnership", name: "Партнерство", color: "#13ad9f", weight: 54, progress: 34, children: [] },
+            { id: "market", name: "Новий ринок", color: "#39bcae", weight: 46, progress: 18, children: [] }
+          ]
+        },
+        {
+          id: "growth",
+          name: "Професійний розвиток",
+          color: "#3e8fe6",
+          weight: 25,
+          progress: 41,
+          children: [
+            { id: "systems", name: "Системне мислення", color: "#3e8fe6", weight: 57, progress: 52, children: [] },
+            { id: "design", name: "Product design", color: "#65a7ef", weight: 43, progress: 27, children: [] }
+          ]
+        },
+        {
+          id: "creative",
+          name: "Творчість",
+          color: "#ee6683",
+          weight: 17,
+          progress: 37,
+          children: [
+            { id: "concepts", name: "Візуальні концепції", color: "#ee6683", weight: 100, progress: 37, children: [] }
+          ]
+        }
+      ]
+    }
+  };
   let bridgePromise = null;
   let requestSequence = 0;
 
@@ -240,14 +297,15 @@
     const radial = readLocal(LEGACY_RADIAL_KEY);
     const legacyBranches = readLocal(LEGACY_BRANCH_KEY) || readLocal(LEGACY_BRANCH_KEY_V1);
 
-    let rootSource = unified?.root || radial?.root || options.fallbackRoot || null;
-    const fallbackBranches = options.fallbackBranches || legacyBranches?.branches || legacyBranches?.projects || [];
-    if (!rootSource) rootSource = treeFromBranches(fallbackBranches, options.rootName);
+    let rootSource = unified?.root || radial?.root || null;
+    const migratedBranches = legacyBranches?.branches || legacyBranches?.projects || [];
+    if (!rootSource && migratedBranches.length) rootSource = treeFromBranches(migratedBranches, options.rootName);
+    if (!rootSource) rootSource = DEFAULT_WORKSPACE.root;
 
     const workspace = normalizeWorkspace({
       version: 1,
-      duration: unified?.duration ?? legacyBranches?.duration ?? options.duration ?? 12,
-      timelineLabel: unified?.timelineLabel || legacyBranches?.timelineLabel || options.timelineLabel || "Мій час — main",
+      duration: unified?.duration ?? legacyBranches?.duration ?? DEFAULT_WORKSPACE.duration ?? options.duration ?? 12,
+      timelineLabel: unified?.timelineLabel || legacyBranches?.timelineLabel || DEFAULT_WORKSPACE.timelineLabel || options.timelineLabel || "Мій час — main",
       root: rootSource
     });
 
