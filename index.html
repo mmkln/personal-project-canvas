@@ -1158,8 +1158,35 @@
         return parent ? 1 + branchDepth(parent, visited) : 0;
       }
 
+      function branchTailAction(branch) {
+        return branch?.actions?.at(-1) || branch || null;
+      }
+
+      function branchSourceAction(branch) {
+        return actionById(branch?.parentActionId) || null;
+      }
+
+      function branchMergeAction(branch) {
+        const tail = branchTailAction(branch);
+        const explicit = actionById(tail?.mergeTargetId);
+        if (explicit && (!branch?.mergeTargetId || branchForAction(explicit.id)?.id === branch.mergeTargetId)) return explicit;
+        const target = mergeTargetBranch(branch);
+        return target ? nearestActionAtTime(target, branch?.end) : null;
+      }
+
+      function branchRouteStart(branch) {
+        const source = branchSourceAction(branch);
+        return Math.min(Number(source?.start ?? branch.start) || 0, Number(branch.start) || 0);
+      }
+
+      function branchRouteEnd(branch) {
+        if (isOpenBranch(branch)) return state.duration;
+        const target = branchMergeAction(branch);
+        return Math.max(Number(target?.start ?? branch.end) || 0, Number(branch.end) || 0);
+      }
+
       function intervalsOverlap(a, b) {
-        return a.start < branchEnd(b) && branchEnd(a) > b.start;
+        return branchRouteStart(a) < branchRouteEnd(b) && branchRouteEnd(a) > branchRouteStart(b);
       }
 
       function trackIsFree(track, branch, assignments) {
@@ -1205,8 +1232,8 @@
         const trackById = new Map();
         const ordered = [...state.projects].sort((a, b) =>
           branchDepth(a) - branchDepth(b) ||
-          a.start - b.start ||
-          branchEnd(b) - branchEnd(a) ||
+          branchRouteStart(a) - branchRouteStart(b) ||
+          branchRouteEnd(b) - branchRouteEnd(a) ||
           a.name.localeCompare(b.name, "uk")
         );
 
@@ -1218,9 +1245,27 @@
           trackById.set(branch.id, track);
         });
 
+        // Git graph layout keeps nodes authoritative and routes columns between
+        // them. Preserve the stored horizontal position, but never let a child
+        // or a sequential Action appear before the node it depends on.
+        const actionXById = new Map();
+        ordered.forEach(branch => {
+          const source = branchSourceAction(branch);
+          let previousX = source
+            ? actionXById.get(source.id) ?? timeX(Number(source.start) || 0)
+            : Number.NEGATIVE_INFINITY;
+          (branch.actions || [branch]).forEach(action => {
+            const rawX = timeX(Number(action.start) || 0);
+            const x = Math.max(rawX, previousX);
+            actionXById.set(action.id, x);
+            previousX = x;
+          });
+        });
+
         const tracks = [...trackById.values()];
         return {
           trackById,
+          actionXById,
           maxAbove: Math.max(1, ...tracks.filter(track => track < 0).map(Math.abs)),
           maxBelow: Math.max(1, ...tracks.filter(track => track > 0))
         };
@@ -1259,114 +1304,87 @@
         });
       }
 
-      function bumpCommand(x0, y0, x1, y1) {
-        const midpointX = (x0 + x1) / 2;
+      function gitEdgeCommand(x0, y0, x1, y1) {
+        if (Math.abs(y1 - y0) < .5) return { op: "L", x: x1, y: y1 };
+        const dx = x1 - x0;
+        const shoulder = dx >= 24
+          ? Math.min(52, Math.max(12, dx * .42))
+          : Math.max(10, Math.abs(dx) * .5);
+        const firstControlX = dx >= 24 ? x0 + shoulder : x0 + shoulder;
+        const secondControlX = dx >= 24 ? x1 - shoulder : x0 + shoulder;
         return {
           op: "C",
-          c1x: midpointX,
+          c1x: firstControlX,
           c1y: y0,
-          c2x: midpointX,
+          c2x: secondControlX,
           c2y: y1,
           x: x1,
           y: y1
         };
       }
 
-      function transitionWidth(y0, y1) {
-        return clamp(28 + Math.abs(y1 - y0) * .62, 48, 112);
-      }
-
       function buildBranchGeometry(project, layout) {
+        const actions = project.actions?.length ? project.actions : [project];
+        const head = actions[0];
+        const tail = actions.at(-1);
         const openEnd = isOpenBranch(project);
-        const sx = timeX(project.start);
-        const ex = openEnd ? geometry.x1 - 34 : timeX(project.end);
         const track = layout.trackById.get(project.id);
         if (track == null) return null;
 
         const parent = parentBranch(project);
-        const mergeTarget = mergeTargetBranch(project);
+        const sourceAction = branchSourceAction(project);
+        const mergeAction = branchMergeAction(project);
+        const mergeTarget = mergeAction ? branchForAction(mergeAction.id) : mergeTargetBranch(project);
         const sourceTrack = parent ? layout.trackById.get(parent.id) ?? 0 : 0;
-        const targetTrack = !openEnd && mergeTarget ? layout.trackById.get(mergeTarget.id) ?? 0 : 0;
-        const sourceY = laneY(sourceTrack);
         const railY = laneY(track);
+        const targetTrack = !openEnd && mergeTarget ? layout.trackById.get(mergeTarget.id) ?? 0 : 0;
+        const headX = layout.actionXById.get(head.id) ?? timeX(Number(head.start) || 0);
+        const sourceX = sourceAction
+          ? layout.actionXById.get(sourceAction.id) ?? timeX(Number(sourceAction.start) || 0)
+          : Math.max(geometry.x0, headX - Math.min(64, Math.max(32, geometry.laneGap * .72)));
+        const sourceY = laneY(sourceTrack);
         const targetY = laneY(targetTrack);
-        const span = Math.max(1, ex - sx);
-        const minimumRail = 32;
-        const idealStartWidth = Math.abs(sourceY - railY) < 1 ? 0 : transitionWidth(sourceY, railY);
-        const idealEndWidth = openEnd || Math.abs(railY - targetY) < 1 ? 0 : transitionWidth(railY, targetY);
-        const totalTransitionWidth = idealStartWidth + idealEndWidth;
-        const availableTransitionWidth = Math.max(0, span - minimumRail);
-        const scale = totalTransitionWidth > 0 ? Math.min(1, availableTransitionWidth / totalTransitionWidth) : 1;
-        const startWidth = idealStartWidth * scale;
-        const endWidth = idealEndWidth * scale;
-        let railStartX = sx + startWidth;
-        let railEndX = ex - endWidth;
+        const actionPoints = new Map(actions.map(action => [action.id, {
+          x: layout.actionXById.get(action.id) ?? timeX(Number(action.start) || 0),
+          y: railY
+        }]));
+        const headPoint = actionPoints.get(head.id);
+        const tailPoint = actionPoints.get(tail.id);
+        const endPoint = openEnd
+          ? { x: geometry.x1 - 34, y: railY }
+          : mergeAction
+            ? {
+                x: layout.actionXById.get(mergeAction.id) ?? timeX(Number(mergeAction.start) || 0),
+                y: targetY
+              }
+            : { x: timeX(Number(project.end) || 0), y: targetY };
 
-        if (railEndX < railStartX) {
-          const midpoint = (sx + ex) / 2;
-          railStartX = midpoint;
-          railEndX = midpoint;
+        const commands = [{ op: "M", x: sourceX, y: sourceY }];
+        commands.push(gitEdgeCommand(sourceX, sourceY, headPoint.x, headPoint.y));
+        for (let index = 1; index < actions.length; index += 1) {
+          const point = actionPoints.get(actions[index].id);
+          commands.push({ op: "L", x: point.x, y: point.y });
         }
+        if (openEnd) commands.push({ op: "L", x: endPoint.x, y: endPoint.y });
+        else commands.push(gitEdgeCommand(tailPoint.x, tailPoint.y, endPoint.x, endPoint.y));
 
-        const commands = [{ op: "M", x: sx, y: sourceY }];
-        if (startWidth > 1) commands.push(bumpCommand(sx, sourceY, railStartX, railY));
-        else commands.push({ op: "L", x: railStartX, y: railY });
-        if (railEndX > railStartX + 1) commands.push({ op: "L", x: railEndX, y: railY });
-        if (!openEnd) {
-          if (endWidth > 1) commands.push(bumpCommand(railEndX, railY, ex, targetY));
-          else commands.push({ op: "L", x: ex, y: targetY });
-        }
-
-        const segments = railEndX > railStartX
-          ? [{ x1: railStartX, x2: railEndX, y: railY }]
+        const horizontalEndX = openEnd ? endPoint.x : tailPoint.x;
+        const segments = horizontalEndX > headPoint.x
+          ? [{ x1: headPoint.x, x2: horizontalEndX, y: railY }]
           : [];
 
         return {
           project,
           commands,
           segments,
-          startPoint: { x: sx, y: sourceY },
-          endPoint: { x: ex, y: openEnd ? railY : targetY },
-          labelPoint: { x: Math.min(railEndX, railStartX + 12), y: railY },
-          startRailX: railStartX,
-          endRailX: railEndX,
+          actionPoints,
+          startPoint: { x: sourceX, y: sourceY },
+          endPoint,
+          labelPoint: { x: headPoint.x, y: railY },
+          startRailX: headPoint.x,
+          endRailX: horizontalEndX,
           openEnd
         };
-      }
-
-      function cubicValue(p0, p1, p2, p3, t) {
-        const mt = 1 - t;
-        return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3;
-      }
-
-      function pointOnBranchAtX(rendered, x) {
-        let previous = null;
-        for (const command of rendered.commands) {
-          if (command.op === "M") {
-            previous = { x: command.x, y: command.y };
-            continue;
-          }
-          if (!previous) continue;
-          const end = { x: command.x, y: command.y };
-          if (x >= previous.x - .001 && x <= end.x + .001) {
-            if (command.op === "L" || Math.abs(end.x - previous.x) < .001) {
-              const t = Math.abs(end.x - previous.x) < .001 ? 1 : clamp((x - previous.x) / (end.x - previous.x), 0, 1);
-              return { x, y: previous.y + (end.y - previous.y) * t };
-            }
-            let low = 0;
-            let high = 1;
-            for (let i = 0; i < 14; i++) {
-              const middle = (low + high) / 2;
-              const curveX = cubicValue(previous.x, command.c1x, command.c2x, end.x, middle);
-              if (curveX < x) low = middle;
-              else high = middle;
-            }
-            const t = (low + high) / 2;
-            return { x, y: cubicValue(previous.y, command.c1y, command.c2y, end.y, t) };
-          }
-          previous = end;
-        }
-        return previous;
       }
 
       function drawBackground() {
@@ -1460,9 +1478,7 @@
           rect.y + rect.h < box.y || box.y + box.h < rect.y
         ));
         (project.actions || [project]).forEach((action, index) => {
-          const desiredX = index === 0 ? rendered.startRailX : timeX(action.start);
-          const nodeX = clamp(desiredX, rendered.startRailX, Math.max(rendered.startRailX, rendered.endRailX));
-          const point = pointOnBranchAtX(rendered, nodeX) || { x: nodeX, y: railY };
+          const point = rendered.actionPoints.get(action.id) || { x: timeX(action.start), y: railY };
           const actionSelected = selected?.actionId === action.id || (!selected?.actionId && selected?.projectId === project.id && index === 0);
           circle(point.x, point.y, 4.8, action.color || project.color, actionSelected);
 
@@ -1582,8 +1598,11 @@
         head.start = branch.start;
         head.lane = branch.lane;
         head.parentActionId = branch.parentActionId || null;
+        const targetBranch = projectById(branch.mergeTargetId);
+        const targetAction = targetBranch ? nearestActionAtTime(targetBranch, branch.end) : null;
+        if (!isOpenBranch(branch) && targetAction) branch.end = targetAction.start;
         tail.end = branch.end;
-        tail.mergeTargetId = projectById(branch.mergeTargetId)?.actions?.at(-1)?.id || null;
+        tail.mergeTargetId = targetAction?.id || null;
         branch.actions.forEach(action => { action.lane = branch.lane; });
       }
 
@@ -1592,6 +1611,15 @@
           .sort((a, b) => a.start - b.start)
           .filter(action => action.start <= time + .001)
           .at(-1) || branch?.actions?.[0] || null;
+      }
+
+      function nearestActionAtTime(branch, time) {
+        const actions = branch?.actions || [];
+        if (!actions.length) return null;
+        const targetTime = Number.isFinite(Number(time)) ? Number(time) : Number(actions.at(-1).start) || 0;
+        return [...actions].sort((a, b) =>
+          Math.abs((Number(a.start) || 0) - targetTime) - Math.abs((Number(b.start) || 0) - targetTime)
+        )[0];
       }
 
       function descendantIds(rootId, includeRoot = false) {
