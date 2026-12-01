@@ -1157,69 +1157,72 @@
         return parent ? 1 + branchDepth(parent, visited) : 0;
       }
 
-      function captureActiveLanes(active) {
-        const lanes = new Map();
-        active.above.forEach((id, index) => lanes.set(id, -(index + 1)));
-        active.below.forEach((id, index) => lanes.set(id, index + 1));
-        return lanes;
+      function intervalsOverlap(a, b) {
+        return a.start < branchEnd(b) && branchEnd(a) > b.start;
       }
 
-      function activeSide(active, branchId) {
-        if (active.above.includes(branchId)) return "above";
-        if (active.below.includes(branchId)) return "below";
-        return null;
+      function trackIsFree(track, branch, assignments) {
+        return state.projects.every(other => {
+          if (other.id === branch.id) return true;
+          if (assignments.get(other.id) !== track) return true;
+          return !intervalsOverlap(branch, other);
+        });
       }
 
-      function insertActiveBranch(active, branch) {
-        if (activeSide(active, branch.id)) return;
-        const sourceSide = branch.parentId ? activeSide(active, branch.parentId) : null;
-        const side = sourceSide || (branch.lane < 0 ? "above" : branch.lane > 0 ? "below" : active.above.length <= active.below.length ? "above" : "below");
-        const list = active[side];
-        if (sourceSide) {
-          const sourceIndex = list.indexOf(branch.parentId);
-          list.splice(Math.max(0, sourceIndex + 1), 0, branch.id);
-        } else {
-          list.push(branch.id);
+      function candidateTracks(branch, assignments) {
+        const count = state.projects.length + 2;
+        const parent = parentBranch(branch);
+        const parentTrack = parent ? assignments.get(parent.id) ?? 0 : 0;
+
+        if (parentTrack < 0) {
+          return Array.from({ length: count }, (_, index) => parentTrack - index - 1);
         }
+        if (parentTrack > 0) {
+          return Array.from({ length: count }, (_, index) => parentTrack + index + 1);
+        }
+
+        const preferredSide = branch.lane < 0 ? -1 : 1;
+        const tracks = [];
+        for (let distance = 1; distance <= count; distance += 1) {
+          tracks.push(preferredSide * distance);
+          tracks.push(-preferredSide * distance);
+        }
+        return tracks;
       }
 
-      function removeActiveBranch(active, branchId) {
-        const side = activeSide(active, branchId);
-        if (!side) return;
-        active[side].splice(active[side].indexOf(branchId), 1);
+      function trackCost(branch, track, assignments) {
+        const parent = parentBranch(branch);
+        const parentTrack = parent ? assignments.get(parent.id) ?? 0 : 0;
+        const sidePenalty = parentTrack !== 0 && Math.sign(track) !== Math.sign(parentTrack) ? 10000 : 0;
+        const parentDistance = Math.abs(track - parentTrack) * 12;
+        const centerDistance = Math.abs(track) * 2;
+        const previousLaneDistance = Math.abs(track - (Number(branch.lane) || track)) * .75;
+        return sidePenalty + parentDistance + centerDistance + previousLaneDistance;
       }
 
       function buildLaneLayout() {
-        const groupsByTime = new Map();
-        state.projects.forEach(branch => {
-          if (!groupsByTime.has(branch.start)) groupsByTime.set(branch.start, { time: branch.start, starts: [], ends: [] });
-          groupsByTime.get(branch.start).starts.push(branch);
-          if (!isOpenBranch(branch)) {
-            if (!groupsByTime.has(branch.end)) groupsByTime.set(branch.end, { time: branch.end, starts: [], ends: [] });
-            groupsByTime.get(branch.end).ends.push(branch);
-          }
+        const trackById = new Map();
+        const ordered = [...state.projects].sort((a, b) =>
+          branchDepth(a) - branchDepth(b) ||
+          a.start - b.start ||
+          branchEnd(b) - branchEnd(a) ||
+          a.name.localeCompare(b.name, "uk")
+        );
+
+        ordered.forEach(branch => {
+          const availableTracks = candidateTracks(branch, trackById)
+            .filter(track => trackIsFree(track, branch, trackById))
+            .sort((a, b) => trackCost(branch, a, trackById) - trackCost(branch, b, trackById));
+          const track = availableTracks[0] ?? (branch.lane < 0 ? -1 : 1);
+          trackById.set(branch.id, track);
         });
 
-        const active = { above: [], below: [] };
-        let maxAbove = 0;
-        let maxBelow = 0;
-        const transitions = [...groupsByTime.values()]
-          .sort((a, b) => a.time - b.time)
-          .map(group => {
-            const before = captureActiveLanes(active);
-            group.starts
-              .sort((a, b) => branchDepth(a) - branchDepth(b) || a.name.localeCompare(b.name, "uk"))
-              .forEach(branch => insertActiveBranch(active, branch));
-            group.ends
-              .sort((a, b) => branchDepth(b) - branchDepth(a) || branchEnd(b) - branchEnd(a))
-              .forEach(branch => removeActiveBranch(active, branch.id));
-            const after = captureActiveLanes(active);
-            maxAbove = Math.max(maxAbove, active.above.length, ...[...before.values()].filter(lane => lane < 0).map(Math.abs));
-            maxBelow = Math.max(maxBelow, active.below.length, ...[...before.values()].filter(lane => lane > 0));
-            return { ...group, before, after, x: 0 };
-          });
-
-        return { transitions, maxAbove, maxBelow };
+        const tracks = [...trackById.values()];
+        return {
+          trackById,
+          maxAbove: Math.max(1, ...tracks.filter(track => track < 0).map(Math.abs)),
+          maxBelow: Math.max(1, ...tracks.filter(track => track > 0))
+        };
       }
 
       function calculateVerticalLayout(layout) {
@@ -1235,34 +1238,15 @@
         geometry.mainY = topPadding + breathingRoom / 2 + above * laneGap;
       }
 
-      function finalizeLaneLayout(layout) {
-        layout.transitions.forEach(transition => {
-          transition.x = timeX(transition.time);
-        });
-      }
-
       function laneY(lane) {
         return geometry.mainY + lane * geometry.laneGap;
       }
 
-      function transitionAt(layout, time) {
-        return layout.transitions.find(item => Math.abs(item.time - time) < .0001);
-      }
-
       function laneAtTime(layout, branchId, time, preferBefore = false) {
         const branch = projectById(branchId);
-        if (!branch || time < branch.start - .0001 || time > branchEnd(branch) + .0001) return null;
-        let lane = null;
-        for (const transition of layout.transitions) {
-          if (transition.time > time + .0001) break;
-          if (Math.abs(transition.time - time) < .0001) {
-            const exact = preferBefore ? transition.before.get(branchId) : transition.after.get(branchId);
-            return exact ?? null;
-          }
-          if (transition.after.has(branchId)) lane = transition.after.get(branchId);
-          else if (transition.time >= time) lane = null;
-        }
-        return lane;
+        if (!branch) return null;
+        if (time < branch.start - .0001 || time > branchEnd(branch) + .0001) return null;
+        return layout.trackById.get(branchId) ?? null;
       }
 
       function traceCommands(commands) {
@@ -1274,126 +1258,77 @@
         });
       }
 
-      function laneAvailableBetween(layout, branchId, lane, fromTime, toTime) {
-        return layout.transitions.every(transition => {
-          if (transition.time < fromTime - .0001 || transition.time >= toTime - .0001) return true;
-          return ![...transition.after.entries()].some(([id, candidateLane]) => id !== branchId && candidateLane === lane);
-        });
+      function bumpCommand(x0, y0, x1, y1) {
+        const midpointX = (x0 + x1) / 2;
+        return {
+          op: "C",
+          c1x: midpointX,
+          c1y: y0,
+          c2x: midpointX,
+          c2y: y1,
+          x: x1,
+          y: y1
+        };
+      }
+
+      function transitionWidth(y0, y1) {
+        return clamp(28 + Math.abs(y1 - y0) * .62, 48, 112);
       }
 
       function buildBranchGeometry(project, layout) {
         const openEnd = isOpenBranch(project);
-        const routeEndTime = branchEnd(project);
-        const startTransition = transitionAt(layout, project.start);
-        const endTransition = openEnd ? null : transitionAt(layout, project.end);
-        if (!startTransition || (!openEnd && !endTransition)) return null;
+        const sx = timeX(project.start);
+        const ex = openEnd ? geometry.x1 - 34 : timeX(project.end);
+        const track = layout.trackById.get(project.id);
+        if (track == null) return null;
 
-        const sx = startTransition.x;
-        const ex = openEnd ? geometry.x1 - 34 : endTransition.x;
-        const spanPx = Math.max(1, ex - sx);
-        const sourceLane = project.parentId
-          ? startTransition.before.get(project.parentId) ?? startTransition.after.get(project.parentId)
-          : 0;
-        const firstLane = startTransition.after.get(project.id);
-        const targetLane = !openEnd && project.mergeTargetId
-          ? endTransition.before.get(project.mergeTargetId) ?? endTransition.after.get(project.mergeTargetId)
-          : 0;
-        const lastLane = openEnd ? laneAtTime(layout, project.id, routeEndTime) : endTransition.before.get(project.id);
-        if (firstLane == null || lastLane == null) return null;
+        const parent = parentBranch(project);
+        const mergeTarget = mergeTargetBranch(project);
+        const sourceTrack = parent ? layout.trackById.get(parent.id) ?? 0 : 0;
+        const targetTrack = !openEnd && mergeTarget ? layout.trackById.get(mergeTarget.id) ?? 0 : 0;
+        const sourceY = laneY(sourceTrack);
+        const railY = laneY(track);
+        const targetY = laneY(targetTrack);
+        const span = Math.max(1, ex - sx);
+        const minimumRail = 32;
+        const idealStartWidth = Math.abs(sourceY - railY) < 1 ? 0 : transitionWidth(sourceY, railY);
+        const idealEndWidth = openEnd || Math.abs(railY - targetY) < 1 ? 0 : transitionWidth(railY, targetY);
+        const totalTransitionWidth = idealStartWidth + idealEndWidth;
+        const availableTransitionWidth = Math.max(0, span - minimumRail);
+        const scale = totalTransitionWidth > 0 ? Math.min(1, availableTransitionWidth / totalTransitionWidth) : 1;
+        const startWidth = idealStartWidth * scale;
+        const endWidth = idealEndWidth * scale;
+        let railStartX = sx + startWidth;
+        let railEndX = ex - endWidth;
 
-        const internalTransitions = layout.transitions.filter(transition => {
-          if (transition.time <= project.start + .0001 || transition.time >= routeEndTime - .0001 || transition.x >= ex - 1) return false;
-          const beforeLane = transition.before.get(project.id);
-          const afterLane = transition.after.get(project.id);
-          return beforeLane != null && afterLane != null && beforeLane !== afterLane;
-        });
-        const bendWidth = (laneDelta, available, share = .44) => Math.max(8, Math.min(
-          Math.max(1, available) * share,
-          spanPx * .48,
-          Math.max(24, Math.abs(laneDelta) * geometry.laneGap * .72)
-        ));
-        const firstRouteEventX = internalTransitions[0]?.x ?? ex;
-        const startWidth = bendWidth(firstLane - (sourceLane ?? 0), firstRouteEventX - sx);
-        const sourceY = laneY(sourceLane ?? 0);
-        const firstY = laneY(firstLane);
-        const targetY = laneY(targetLane ?? 0);
+        if (railEndX < railStartX) {
+          const midpoint = (sx + ex) / 2;
+          railStartX = midpoint;
+          railEndX = midpoint;
+        }
+
         const commands = [{ op: "M", x: sx, y: sourceY }];
-        const segments = [];
-        let currentX = sx + startWidth;
-        let currentLane = firstLane;
-        let skippedLastCompaction = false;
-        commands.push({
-          op: "C", c1x: sx + startWidth * .38, c1y: sourceY,
-          c2x: sx + startWidth * .62, c2y: firstY,
-          x: currentX, y: firstY
-        });
-
-        internalTransitions.forEach((transition, index) => {
-          const beforeLane = transition.before.get(project.id);
-          const afterLane = transition.after.get(project.id);
-          const laneDelta = afterLane - beforeLane;
-          const proposedLane = currentLane + laneDelta;
-          const nextRouteEvent = internalTransitions[index + 1];
-          const nextX = nextRouteEvent?.x ?? ex;
-          const nextTime = nextRouteEvent?.time ?? routeEndTime;
-          const available = Math.max(1, nextX - transition.x);
-          const shiftWidth = bendWidth(laneDelta, available);
-          const nextBendWidth = nextRouteEvent
-            ? bendWidth((nextRouteEvent.after.get(project.id) ?? proposedLane) - (nextRouteEvent.before.get(project.id) ?? proposedLane), available)
-            : openEnd ? 0 : bendWidth((targetLane ?? 0) - proposedLane, available);
-          const minimumRail = Math.min(48, geometry.laneGap * .42);
-          const shortLivedLane = available < shiftWidth + nextBendWidth + minimumRail;
-          const canHoldCurrentLane = laneAvailableBetween(layout, project.id, currentLane, transition.time, nextTime);
-          if (index === internalTransitions.length - 1 && shortLivedLane && canHoldCurrentLane) {
-            skippedLastCompaction = true;
-            return;
-          }
-
-          const beforeY = laneY(currentLane);
-          const afterY = laneY(proposedLane);
-          const shiftStart = Math.max(currentX, transition.x);
-          const shiftEnd = shiftStart + shiftWidth;
-          if (shiftStart > currentX + 1) {
-            commands.push({ op: "L", x: shiftStart, y: beforeY });
-            segments.push({ x1: currentX, x2: shiftStart, y: beforeY });
-          }
-          commands.push({
-            op: "C", c1x: shiftStart + shiftWidth * .38, c1y: beforeY,
-            c2x: shiftStart + shiftWidth * .62, c2y: afterY,
-            x: shiftEnd, y: afterY
-          });
-          currentX = shiftEnd;
-          currentLane = proposedLane;
-        });
-
-        const finalY = laneY(currentLane);
-        const endWidth = openEnd ? 0 : bendWidth(
-          (targetLane ?? 0) - currentLane, ex - currentX, skippedLastCompaction ? .92 : .5
-        );
-        const railEnd = openEnd ? ex : Math.max(currentX, ex - endWidth);
-        if (railEnd > currentX + 1) {
-          commands.push({ op: "L", x: railEnd, y: finalY });
-          segments.push({ x1: currentX, x2: railEnd, y: finalY });
-        }
+        if (startWidth > 1) commands.push(bumpCommand(sx, sourceY, railStartX, railY));
+        else commands.push({ op: "L", x: railStartX, y: railY });
+        if (railEndX > railStartX + 1) commands.push({ op: "L", x: railEndX, y: railY });
         if (!openEnd) {
-          commands.push({
-            op: "C", c1x: railEnd + (ex - railEnd) * .38, c1y: finalY,
-            c2x: railEnd + (ex - railEnd) * .62, c2y: targetY,
-            x: ex, y: targetY
-          });
+          if (endWidth > 1) commands.push(bumpCommand(railEndX, railY, ex, targetY));
+          else commands.push({ op: "L", x: ex, y: targetY });
         }
 
-        const firstSegment = segments[0];
-        const labelX = firstSegment ? firstSegment.x1 + Math.min(12, Math.max(4, (firstSegment.x2 - firstSegment.x1) * .12)) : sx + startWidth;
+        const segments = railEndX > railStartX
+          ? [{ x1: railStartX, x2: railEndX, y: railY }]
+          : [];
+
         return {
           project,
           commands,
           segments,
           startPoint: { x: sx, y: sourceY },
-          endPoint: { x: ex, y: openEnd ? finalY : targetY },
-          labelPoint: { x: labelX, y: firstY },
-          startRailX: sx + startWidth,
-          endRailX: railEnd,
+          endPoint: { x: ex, y: openEnd ? railY : targetY },
+          labelPoint: { x: Math.min(railEndX, railStartX + 12), y: railY },
+          startRailX: railStartX,
+          endRailX: railEndX,
           openEnd
         };
       }
@@ -1585,7 +1520,6 @@
         geometry.x1 = Math.max(geometry.x0 + 150, cssWidth - 34);
         const laneLayout = buildLaneLayout();
         calculateVerticalLayout(laneLayout);
-        finalizeLaneLayout(laneLayout);
         geometry.layout = laneLayout;
         drawBackground();
         drawTimeline();
