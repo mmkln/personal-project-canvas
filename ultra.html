@@ -461,6 +461,8 @@
               node,
               parentItem,
               depth,
+              sourceA0: parentItem ? cursor : cursor + gap,
+              sourceA1: parentItem ? rawEnd : rawEnd - gap,
               a0: cursor + gap,
               a1: rawEnd - gap,
               start: parentSplit,
@@ -476,12 +478,34 @@
             if (node.children.length) item.end = split;
             layout.push(item);
             itemById.set(node.id, item);
-            place(node, cursor, rawEnd, depth + 1, item);
+            place(node, item.a0, item.a1, depth + 1, item);
             cursor = rawEnd;
           });
         }
 
         place(workspace.root, -Math.PI * .92, Math.PI * 1.08, 1);
+
+        [...layout]
+          .sort((a, b) => b.depth - a.depth)
+          .forEach(item => {
+            const span = Math.max(.001, item.a1 - item.a0);
+            const count = clamp(Math.ceil(span / .13), 3, 14);
+            const cuts = new Set();
+            for (let i = 0; i <= count; i++) cuts.add(Math.round(i / count * 100000) / 100000);
+
+            layout
+              .filter(child => child.parentItem === item)
+              .forEach(child => {
+                (child.uCuts || [0, 1]).forEach(childU => {
+                  const angle = lerp(child.sourceA0, child.sourceA1, childU);
+                  const parentU = clamp((angle - item.a0) / span, 0, 1);
+                  cuts.add(Math.round(parentU * 100000) / 100000);
+                });
+              });
+
+            item.uCuts = [...cuts].sort((a, b) => a - b);
+          });
+
         empty.hidden = layout.length > 0;
       }
 
@@ -555,10 +579,20 @@
         const morphDuration = Math.min(.72, .11 / travel);
         const morph = smooth(clamp(t / morphDuration, 0, 1));
         const wave = Math.sin(Math.PI * t);
-        const angle = lerp(item.a0, item.a1, u) + Math.sin(item.phase) * .045 * wave;
+        const sourceAngle = lerp(item.sourceA0, item.sourceA1, u);
+        const targetAngle = lerp(item.a0, item.a1, u);
+        const angle = lerp(sourceAngle, targetAngle, morph) + Math.sin(item.phase) * .045 * wave;
         const span = item.a1 - item.a0;
         const bow = Math.sin(Math.PI * u) * Math.min(16, 5 + span * 14) * morph;
-        const radius = lerp(item.r0, item.radius, morph) + bow + Math.cos(item.phase) * 5 * wave - inward;
+        let sourceRadius = item.r0;
+        if (item.parentItem) {
+          const parent = item.parentItem;
+          const parentSpan = Math.max(.001, parent.a1 - parent.a0);
+          const parentU = clamp((sourceAngle - parent.a0) / parentSpan, 0, 1);
+          const parentBow = Math.sin(Math.PI * parentU) * Math.min(16, 5 + parentSpan * 14);
+          sourceRadius = parent.radius + parentBow;
+        }
+        const radius = lerp(sourceRadius, item.radius, morph) + bow + Math.cos(item.phase) * 5 * wave - inward;
         return {
           x: Math.cos(angle) * radius,
           y: Math.sin(angle) * radius,
@@ -568,9 +602,8 @@
 
       function plateCells(item, related) {
         const cells = [];
-        const span = Math.max(.03, item.a1 - item.a0);
         const tSteps = clamp(Math.ceil((item.end - item.start) * 30), 5, 20);
-        const uSteps = clamp(Math.ceil(span / .16), 2, 9);
+        const uCuts = item.uCuts || [0, 1];
         const progress = nodeProgress(item.node) / 100;
         const focused = !related || related.has(item.node.id);
         const selected = selectedId === item.node.id;
@@ -579,9 +612,9 @@
         for (let ti = 0; ti < tSteps; ti++) {
           const t0 = ti / tSteps;
           const t1 = (ti + 1) / tSteps;
-          for (let ui = 0; ui < uSteps; ui++) {
-            const u0 = ui / uSteps;
-            const u1 = (ui + 1) / uSteps;
+          for (let ui = 0; ui < uCuts.length - 1; ui++) {
+            const u0 = uCuts[ui];
+            const u1 = uCuts[ui + 1];
             const world = [
               pointOnPlate(item, t0, u0),
               pointOnPlate(item, t0, u1),
