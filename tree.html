@@ -3,14 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Дерево — кругова декомпозиція</title>
+  <title>Дерево — радіальна декомпозиція</title>
   <style>
     :root {
       color-scheme: light;
       --ink: #1d1d1f;
       --muted: #86868b;
-      --line: rgba(29,29,31,.09);
-      --glass: rgba(255,255,255,.86);
+      --glass: rgba(255,255,255,.88);
     }
 
     * { box-sizing: border-box; }
@@ -43,7 +42,7 @@
       gap: 10px;
       padding: 5px 8px;
       border-bottom: 1px solid rgba(29,29,31,.07);
-      background: rgba(255,255,255,.84);
+      background: rgba(255,255,255,.86);
       backdrop-filter: blur(24px) saturate(180%);
     }
 
@@ -85,21 +84,132 @@
       min-width: 0;
       min-height: 0;
       overflow: hidden;
-      background:
-        radial-gradient(circle at 50% 48%, rgba(118,118,128,.035), transparent 34%),
-        linear-gradient(180deg, #fff, #fbfbfd);
+      background: #fbfbfd;
     }
 
-    canvas {
-      display: block;
-      width: 100%;
-      height: 100%;
+    .tree-viewport,
+    .tree-links,
+    .tree-nodes {
+      position: absolute;
+      inset: 0;
+    }
+
+    .tree-viewport {
+      overflow: hidden;
       outline: 0;
       cursor: grab;
       touch-action: none;
     }
 
-    canvas.dragging { cursor: grabbing; }
+    .tree-viewport.is-panning { cursor: grabbing; }
+
+    .tree-links {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
+    }
+
+    .tree-link {
+      fill: none;
+      stroke: rgba(60,60,67,.25);
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: opacity 160ms ease, stroke 160ms ease, stroke-width 160ms ease;
+    }
+
+    .tree-link.is-related { stroke: rgba(60,60,67,.34); }
+    .tree-link.is-muted { opacity: .13; }
+    .tree-trunk.is-related { stroke-width: 1.8; }
+
+    .tree-nodes { pointer-events: none; }
+
+    .tree-node {
+      --node-scale: 1;
+      position: absolute;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      padding: 0 13px 0 11px;
+      border: 1px solid rgba(29,29,31,.13);
+      border-radius: 12px;
+      color: #363638;
+      background: rgba(255,255,255,.97);
+      box-shadow: 0 2px 8px rgba(0,0,0,.035);
+      transform: translate(-50%, -50%) scale(var(--node-scale));
+      transform-origin: center;
+      pointer-events: auto;
+      user-select: none;
+      touch-action: none;
+      transition:
+        left 260ms cubic-bezier(.2,.8,.2,1),
+        top 260ms cubic-bezier(.2,.8,.2,1),
+        transform 180ms cubic-bezier(.2,.8,.2,1),
+        border-color 140ms ease,
+        box-shadow 140ms ease,
+        opacity 160ms ease;
+    }
+
+    .without-motion .tree-node { transition: none; }
+
+    .tree-node:hover,
+    .tree-node.is-selected {
+      z-index: 3;
+      border-color: rgba(29,29,31,.36);
+      box-shadow: 0 9px 24px rgba(0,0,0,.09);
+    }
+
+    .tree-node.is-selected { background: #f7f7f8; }
+
+    .tree-node.is-root {
+      border-color: rgba(29,29,31,.20);
+      box-shadow: 0 3px 11px rgba(0,0,0,.05);
+    }
+
+    .tree-node.is-root .tree-label { font-weight: 720; }
+
+    .tree-node.is-drop-target {
+      z-index: 5;
+      border-color: rgba(29,29,31,.68);
+      box-shadow: 0 12px 30px rgba(0,0,0,.13), 0 0 0 3px rgba(29,29,31,.055);
+    }
+
+    .tree-node.is-dragging {
+      z-index: 30;
+      pointer-events: none;
+      cursor: grabbing;
+      transition: none;
+      box-shadow: 0 18px 42px rgba(0,0,0,.18);
+    }
+
+    .tree-node.is-muted { opacity: .23; }
+
+    .tree-grip {
+      flex: 0 0 auto;
+      width: 8px;
+      height: 12px;
+      opacity: .34;
+      background-image: radial-gradient(circle, #6e6e73 1.1px, transparent 1.2px);
+      background-position: 0 0;
+      background-size: 4px 4px;
+    }
+
+    .tree-node:hover .tree-grip,
+    .tree-node.is-selected .tree-grip,
+    .tree-node.is-dragging .tree-grip { opacity: .72; }
+
+    .tree-label {
+      overflow: hidden;
+      min-width: 0;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: var(--label-size, 13px);
+      font-weight: 650;
+      letter-spacing: -.012em;
+    }
 
     .hint {
       position: absolute;
@@ -110,7 +220,7 @@
       border: 1px solid rgba(29,29,31,.06);
       border-radius: 8px;
       color: #8e8e93;
-      background: rgba(255,255,255,.74);
+      background: rgba(255,255,255,.78);
       box-shadow: 0 6px 20px rgba(0,0,0,.035);
       backdrop-filter: blur(18px);
       font-size: 12px;
@@ -129,7 +239,7 @@
 
     .inspector {
       position: absolute;
-      z-index: 10;
+      z-index: 40;
       top: 14px;
       right: 14px;
       width: min(292px, calc(100vw - 28px));
@@ -149,6 +259,7 @@
     }
 
     .inspector-dot { width: 10px; height: 10px; border-radius: 4px; }
+
     .inspector h2 {
       overflow: hidden;
       margin: 0;
@@ -187,7 +298,7 @@
 
     .control label { color: #6e6e73; font-size: 12px; }
     .control output { color: #48484a; font-size: 12px; font-variant-numeric: tabular-nums; }
-    .control input { grid-column: 1 / -1; width: 100%; accent-color: var(--control-color, #6e5ce6); }
+    .control input { grid-column: 1 / -1; width: 100%; accent-color: #6e6e73; }
     .control input:disabled { opacity: .38; }
 
     .next {
@@ -213,6 +324,7 @@
       .view-tab, .action-button { padding-inline: 7px; }
       .hint, .legend { display: none; }
       .inspector { top: auto; bottom: 10px; }
+      .tree-label { font-size: 12px; }
     }
   </style>
 </head>
@@ -234,9 +346,13 @@
     </header>
 
     <section class="stage" id="stage">
-      <canvas id="treeCanvas" tabindex="0" aria-label="Кругове дерево декомпозиції"></canvas>
-      <div class="hint">Картку на картку — вкласти · картку на фон — перший рівень · фон — обертати</div>
-      <div class="legend">Перетягніть елементи, щоб перебудувати дерево</div>
+      <div class="tree-viewport" id="treeViewport" tabindex="0" aria-label="Радіальне дерево декомпозиції">
+        <svg class="tree-links" id="treeLinks" aria-hidden="true"></svg>
+        <div class="tree-nodes" id="treeNodes"></div>
+      </div>
+
+      <div class="hint">Картку на картку — вкласти · картку на фон — перший рівень · фон — перемістити</div>
+      <div class="legend">Колесо — масштаб · подвійне натискання — вписати</div>
 
       <aside class="inspector" id="inspector" hidden>
         <div class="inspector-head">
@@ -261,704 +377,12 @@
         <p class="next" id="inspectorNext"></p>
       </aside>
 
-      <div class="empty" id="empty" hidden>Додайте сутності в Лобі — вони з’являться тут як кругове дерево.</div>
+      <div class="empty" id="empty" hidden>Додайте сутності в Лобі — вони з’являться тут як дерево.</div>
     </section>
   </main>
 
   <script src="workspace-store.js"></script>
-  <script>
-    (async () => {
-      "use strict";
-
-      const TAU = Math.PI * 2;
-      const canvas = document.getElementById("treeCanvas");
-      const ctx = canvas.getContext("2d");
-      const stage = document.getElementById("stage");
-      const inspector = document.getElementById("inspector");
-      const empty = document.getElementById("empty");
-
-      let workspace = await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій простір" });
-      let branchState = WorkspaceStore.toBranchState(workspace);
-      let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
-      let layout = [];
-      let hits = [];
-      let nodeById = new Map();
-      let parentById = new Map();
-      let selectedId = null;
-      let hoveredId = null;
-      let cssWidth = 1;
-      let cssHeight = 1;
-      let dpr = 1;
-      let centerX = 0;
-      let centerY = 0;
-      let maxRadius = 200;
-      let fitZoom = 1;
-      let compactLayout = false;
-      let rotation = -.06;
-      let targetRotation = -.06;
-      let zoom = 1;
-      let targetZoom = 1;
-      let pointer = null;
-      let pointerMoved = false;
-      let dragNodeId = null;
-      let dragPoint = null;
-      let dropTargetId = null;
-      let saveTimer = null;
-
-      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
-      function lerp(a, b, t) { return a + (b - a) * t; }
-
-      function rgb(hex) {
-        const safe = /^#[0-9a-f]{6}$/i.test(hex || "") ? hex.slice(1) : "6e5ce6";
-        return {
-          r: parseInt(safe.slice(0, 2), 16),
-          g: parseInt(safe.slice(2, 4), 16),
-          b: parseInt(safe.slice(4, 6), 16)
-        };
-      }
-
-      function rgba(hex, alpha) {
-        const color = rgb(hex);
-        return `rgba(${color.r},${color.g},${color.b},${alpha})`;
-      }
-
-      function walk(node, callback, parent = null, depth = 0) {
-        callback(node, parent, depth);
-        node.children.forEach(child => walk(child, callback, node, depth + 1));
-      }
-
-      function treeDepth(node) {
-        return node.children.length ? 1 + Math.max(...node.children.map(treeDepth)) : 0;
-      }
-
-      function leafCount(node) {
-        return node.children.length ? node.children.reduce((sum, child) => sum + leafCount(child), 0) : 1;
-      }
-
-      function nodeProgress(node) {
-        if (!node.children.length) return clamp(Number(node.progress) || 0, 0, 100);
-        const total = node.children.reduce((sum, child) => sum + Math.max(.001, child.weight), 0) || 1;
-        return node.children.reduce((sum, child) => sum + nodeProgress(child) * Math.max(.001, child.weight), 0) / total;
-      }
-
-      function rebuildLayout() {
-        layout = [];
-        nodeById = new Map();
-        parentById = new Map();
-        const depthCount = Math.max(1, treeDepth(workspace.root));
-
-        walk(workspace.root, (node, parent) => {
-          nodeById.set(node.id, node);
-          if (parent) parentById.set(node.id, parent);
-        });
-
-        function place(parent, start, end, depth, parentItem = null, rootArcStart = start, rootArcEnd = end) {
-          const children = parent.children || [];
-          const isRoot = parent.id === workspace.root.id;
-          const totalLeaves = isRoot
-            ? Math.max(1, children.length)
-            : children.reduce((sum, child) => sum + leafCount(child), 0) || 1;
-          let cursor = start;
-
-          children.forEach((node, index) => {
-            const span = (end - start) * (isRoot ? 1 : leafCount(node)) / totalLeaves;
-            const next = index === children.length - 1 ? end : cursor + span;
-            const item = {
-              node,
-              parentItem,
-              depth,
-              angle: (cursor + next) / 2,
-              arcStart: cursor,
-              arcEnd: next,
-              rootArcStart: isRoot ? cursor : rootArcStart,
-              rootArcEnd: isRoot ? next : rootArcEnd
-            };
-            layout.push(item);
-            place(node, cursor, next, depth + 1, item, item.rootArcStart, item.rootArcEnd);
-            cursor = next;
-          });
-        }
-
-        place(workspace.root, -Math.PI / 2, -Math.PI / 2 + TAU, 1);
-
-        const minDimension = Math.min(cssWidth, cssHeight);
-        compactLayout = minDimension < 560;
-        const rootCount = workspace.root.children.length;
-        const denseRoot = rootCount >= 8;
-        const availableRadius = Math.max(136, Math.min(430, minDimension / 2 - (compactLayout ? 24 : 36)));
-        const firstRadius = denseRoot
-          ? clamp(rootCount * (compactLayout ? 13 : 15), compactLayout ? 88 : 112, compactLayout ? 122 : 150)
-          : clamp(rootCount * (compactLayout ? 13 : 19), compactLayout ? 86 : 112, compactLayout ? 118 : 144);
-        const availableGap = depthCount > 1 ? (availableRadius - firstRadius) / (depthCount - 1) : 0;
-        const levelGap = depthCount > 1
-          ? clamp(availableGap, compactLayout ? 34 : 52, compactLayout ? 50 : 68)
-          : 0;
-        const firstHopExtra = depthCount > 1 ? compactLayout ? 18 : 54 : 0;
-        maxRadius = firstRadius + firstHopExtra + Math.max(0, depthCount - 1) * levelGap;
-        fitZoom = Math.min(1, availableRadius / Math.max(1, maxRadius));
-
-        layout.forEach(item => {
-          const phase = [0, .38, -.38, .22, -.22, .31, -.31][(item.depth - 1) % 7];
-          item.angle += (item.rootArcEnd - item.rootArcStart) * phase;
-          item.radius = firstRadius + (item.depth > 1 ? firstHopExtra : 0) + (item.depth - 1) * levelGap;
-          item.cardWidth = item.depth === 1
-            ? compactLayout ? denseRoot ? 78 : 86 : denseRoot ? 104 : 112
-            : compactLayout
-              ? clamp(98 - item.depth * 3, 78, 92)
-              : clamp(122 - item.depth * 4, 100, 114);
-          item.cardHeight = compactLayout ? 30 : item.depth === 1 ? 40 : 36;
-
-          if (item.depth === 1 && denseRoot) {
-            const chord = 2 * item.radius * Math.sin(Math.PI / rootCount);
-            item.cardWidth = Math.min(item.cardWidth, chord * .82);
-          }
-        });
-
-        empty.hidden = layout.length > 0;
-      }
-
-      function resize() {
-        const rect = stage.getBoundingClientRect();
-        cssWidth = Math.max(1, rect.width);
-        cssHeight = Math.max(1, rect.height);
-        dpr = Math.min(2, window.devicePixelRatio || 1);
-        canvas.width = Math.round(cssWidth * dpr);
-        canvas.height = Math.round(cssHeight * dpr);
-        canvas.style.width = `${cssWidth}px`;
-        canvas.style.height = `${cssHeight}px`;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        centerX = cssWidth * .5;
-        centerY = cssHeight * (Math.min(cssWidth, cssHeight) < 560 ? .50 : .46);
-        rebuildLayout();
-        draw();
-      }
-
-      function screenPoint(item) {
-        const angle = item.angle + rotation;
-        return {
-          x: centerX + Math.cos(angle) * item.radius * zoom,
-          y: centerY + Math.sin(angle) * item.radius * zoom,
-          angle
-        };
-      }
-
-      function rootPoint() { return { x: centerX, y: centerY }; }
-
-      function relatedIds(id) {
-        if (!id) return null;
-        const ids = new Set([id]);
-        let parent = parentById.get(id);
-        while (parent && parent.id !== workspace.root.id) {
-          ids.add(parent.id);
-          parent = parentById.get(parent.id);
-        }
-        const selected = nodeById.get(id);
-        if (selected) walk(selected, node => ids.add(node.id));
-        return ids;
-      }
-
-      function drawGuideRings() {
-        ctx.save();
-        ctx.strokeStyle = "rgba(29,29,31,.045)";
-        ctx.lineWidth = 1;
-        ctx.setLineDash([2, 8]);
-        const radii = [...new Set(layout.map(item => Math.round(item.radius)))].sort((a, b) => a - b);
-        radii.forEach(baseRadius => {
-          const radius = baseRadius * zoom;
-          ctx.beginPath();
-          ctx.arc(centerX, centerY, radius, 0, TAU);
-          ctx.stroke();
-        });
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-
-      function polarPoint(angle, radius) {
-        return {
-          x: centerX + Math.cos(angle) * radius * zoom,
-          y: centerY + Math.sin(angle) * radius * zoom
-        };
-      }
-
-      function cardEdgeDistance(item, directionAngle) {
-        const halfWidth = item.cardWidth / 2;
-        const halfHeight = item.cardHeight / 2;
-        const cos = Math.cos(directionAngle);
-        const sin = Math.sin(directionAngle);
-        return 1 / Math.sqrt((cos * cos) / (halfWidth * halfWidth) + (sin * sin) / (halfHeight * halfHeight));
-      }
-
-      function drawConnector(item, related) {
-        if (!item.parentItem) return;
-        const focused = !related || related.has(item.node.id);
-        const selected = selectedId === item.node.id;
-        const childAngle = item.angle + rotation;
-        const childEdge = cardEdgeDistance(item, childAngle);
-        const end = polarPoint(childAngle, Math.max(0, item.radius - childEdge - 2 / zoom));
-        let start = rootPoint();
-        let trunkEnd;
-
-        if (item.parentItem) {
-          const parentAngle = item.parentItem.angle + rotation;
-          const parentEdge = cardEdgeDistance(item.parentItem, parentAngle);
-          const gap = item.radius - item.parentItem.radius;
-          start = polarPoint(parentAngle, item.parentItem.radius + parentEdge + 2 / zoom);
-          trunkEnd = polarPoint(parentAngle, item.parentItem.radius + gap * .42);
-        } else {
-          trunkEnd = polarPoint(childAngle, item.radius * .34);
-        }
-
-        const turnIn = polarPoint(childAngle, item.radius - Math.max(18, (item.radius - (item.parentItem?.radius || 0)) * .24));
-
-        ctx.save();
-        ctx.strokeStyle = focused
-          ? selected ? "rgba(29,29,31,.72)" : "rgba(60,60,67,.30)"
-          : "rgba(60,60,67,.07)";
-        ctx.lineWidth = selected ? 2.5 : 1.6;
-        ctx.lineCap = "round";
-        if (selected) {
-          ctx.shadowColor = "rgba(29,29,31,.14)";
-          ctx.shadowBlur = 8;
-        }
-        ctx.beginPath();
-        ctx.moveTo(start.x, start.y);
-        ctx.lineTo(trunkEnd.x, trunkEnd.y);
-        ctx.bezierCurveTo(trunkEnd.x, trunkEnd.y, turnIn.x, turnIn.y, end.x, end.y);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      function roundedCardPath(x, y, width, height) {
-        const path = new Path2D();
-        path.roundRect(x - width / 2, y - height / 2, width, height, Math.min(12, height / 2));
-        return path;
-      }
-
-      function shortName(name) {
-        return name.length > 19 ? `${name.slice(0, 18)}…` : name;
-      }
-
-      function drawGrip(x, y, alpha = .5, scale = 1) {
-        ctx.save();
-        ctx.fillStyle = `rgba(60,60,67,${alpha})`;
-        for (let column = 0; column < 2; column++) {
-          for (let row = 0; row < 2; row++) {
-            ctx.beginPath();
-            ctx.arc(x + column * 4 * scale, y + row * 4 * scale, 1.1 * scale, 0, TAU);
-            ctx.fill();
-          }
-        }
-        ctx.restore();
-      }
-
-      function drawDropPreview() {
-        if (!dragNodeId || !dropTargetId || !dragPoint) return;
-        const targetItem = layout.find(item => item.node.id === dropTargetId);
-        if (!targetItem) return;
-        const target = screenPoint(targetItem);
-        const controlX = lerp(target.x, dragPoint.x, .52);
-        const controlY = lerp(target.y, dragPoint.y, .34) - 14;
-
-        ctx.save();
-        ctx.strokeStyle = "rgba(29,29,31,.30)";
-        ctx.lineWidth = 2;
-        ctx.lineCap = "round";
-        ctx.setLineDash([5, 5]);
-        ctx.beginPath();
-        ctx.moveTo(target.x, target.y);
-        ctx.quadraticCurveTo(controlX, controlY, dragPoint.x, dragPoint.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = "rgba(29,29,31,.60)";
-        ctx.font = "600 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "bottom";
-        ctx.fillText("Вкласти сюди", target.x, target.y - targetItem.cardHeight * zoom / 2 - 9);
-        ctx.restore();
-      }
-
-      function drawFloatingCard() {
-        if (!dragNodeId || !dragPoint) return;
-        const item = layout.find(entry => entry.node.id === dragNodeId);
-        if (!item) return;
-        const width = item.cardWidth * zoom;
-        const height = item.cardHeight * zoom;
-        const path = roundedCardPath(dragPoint.x, dragPoint.y, width, height);
-
-        ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,.20)";
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 10;
-        ctx.fillStyle = "rgba(255,255,255,.98)";
-        ctx.fill(path);
-        ctx.shadowBlur = 0;
-        ctx.shadowOffsetY = 0;
-        ctx.strokeStyle = "rgba(29,29,31,.28)";
-        ctx.lineWidth = 1.4;
-        ctx.stroke(path);
-        const compactCard = item.cardWidth < 64;
-        const gripX = dragPoint.x - width / 2 + (compactCard ? 9 : 13) * zoom;
-        drawGrip(gripX - 2 * zoom, dragPoint.y - 2 * zoom, .70, zoom);
-        ctx.fillStyle = "#1d1d1f";
-        const fontSize = (item.cardWidth < 58 ? 8 : item.cardWidth < 82 ? 9 : 11) * zoom;
-        ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText(shortName(item.node.name), dragPoint.x - width / 2 + (compactCard ? 18 : 25) * zoom, dragPoint.y + .5, width - (compactCard ? 22 : 31) * zoom);
-        ctx.restore();
-      }
-
-      function drawCard(item, related) {
-        const point = screenPoint(item);
-        const focused = !related || related.has(item.node.id);
-        const selected = selectedId === item.node.id;
-        const hovered = hoveredId === item.node.id;
-        const target = dropTargetId === item.node.id;
-        const dragging = dragNodeId === item.node.id;
-        const width = item.cardWidth * zoom;
-        const height = item.cardHeight * zoom;
-        const path = roundedCardPath(point.x, point.y, width, height);
-
-        ctx.save();
-        if (dragging) {
-          ctx.strokeStyle = "rgba(60,60,67,.22)";
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([4, 4]);
-          ctx.stroke(path);
-          ctx.restore();
-          return;
-        }
-        if (selected || hovered || target) {
-          ctx.shadowColor = "rgba(0,0,0,.11)";
-          ctx.shadowBlur = target ? 20 : 14;
-          ctx.shadowOffsetY = target ? 7 : 4;
-        }
-        ctx.fillStyle = focused
-          ? target ? "rgba(239,239,242,.98)" : selected ? "rgba(245,245,247,.98)" : "rgba(255,255,255,.94)"
-          : "rgba(255,255,255,.48)";
-        ctx.fill(path);
-        ctx.shadowBlur = 0;
-        ctx.shadowOffsetY = 0;
-        ctx.strokeStyle = focused
-          ? target ? "rgba(29,29,31,.58)" : selected ? "rgba(29,29,31,.42)" : "rgba(29,29,31,.14)"
-          : "rgba(29,29,31,.05)";
-        ctx.lineWidth = target ? 2 : selected ? 1.5 : 1;
-        ctx.stroke(path);
-
-        const compactCard = item.cardWidth < 64;
-        const gripX = point.x - width / 2 + (compactCard ? 9 : 13) * zoom;
-        drawGrip(gripX - 2 * zoom, point.y - 2 * zoom, focused ? (hovered || selected || target ? .70 : .38) : .12, zoom);
-        ctx.fillStyle = focused ? "#363638" : "rgba(54,54,56,.25)";
-        const fontSize = (item.depth === 1 && workspace.root.children.length >= 8
-          ? item.cardWidth < 58 ? 8 : item.cardWidth < 82 ? 9 : 10
-          : compactLayout ? 10 : item.depth === 1 ? 12 : 11) * zoom;
-        ctx.font = `${selected || hovered ? 700 : 650} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText(shortName(item.node.name), point.x - width / 2 + (compactCard ? 18 : 25) * zoom, point.y + .5, width - (compactCard ? 22 : 31) * zoom);
-        ctx.restore();
-
-        hits.push({
-          id: item.node.id,
-          left: point.x - width / 2,
-          right: point.x + width / 2,
-          top: point.y - height / 2,
-          bottom: point.y + height / 2
-        });
-      }
-
-      function draw() {
-        ctx.clearRect(0, 0, cssWidth, cssHeight);
-        if (!layout.length) return;
-        hits = [];
-        const related = relatedIds(dropTargetId || selectedId || hoveredId);
-        drawGuideRings();
-        layout.forEach(item => drawConnector(item, related));
-        drawDropPreview();
-        [...layout].sort((a, b) => a.depth - b.depth).forEach(item => drawCard(item, related));
-        drawFloatingCard();
-      }
-
-      function hitAt(x, y, excludedId = null, margin = 0) {
-        for (let i = hits.length - 1; i >= 0; i--) {
-          const hit = hits[i];
-          if (hit.id === excludedId) continue;
-          if (x >= hit.left - margin && x <= hit.right + margin && y >= hit.top - margin && y <= hit.bottom + margin) return hit.id;
-        }
-        return null;
-      }
-
-      function pathFor(node) {
-        const names = [];
-        let current = node;
-        while (current && current.id !== workspace.root.id) {
-          names.unshift(current.name);
-          current = parentById.get(current.id);
-        }
-        names.unshift(workspace.root.name);
-        return names.length > 2 ? `${names[0]} · ${names[names.length - 2]}` : names[0];
-      }
-
-      function updateInspector() {
-        const node = nodeById.get(selectedId);
-        inspector.hidden = !node;
-        if (!node) return;
-        const parent = parentById.get(node.id);
-        const branch = branchById.get(node.id);
-        const progress = Math.round(nodeProgress(node));
-        document.getElementById("inspectorDot").style.background = "#8e8e93";
-        document.getElementById("inspectorName").textContent = node.name;
-        document.getElementById("inspectorPath").textContent = pathFor(node);
-        document.getElementById("inspectorState").textContent = branch?.end == null ? "відкрита" : "завершена";
-        document.getElementById("inspectorNext").textContent = node.next ? `Далі: ${node.next}` : "";
-        document.getElementById("inspectorNext").hidden = !node.next;
-
-        const importance = Math.round(node.weight || 0);
-        const importanceRange = document.getElementById("importanceRange");
-        importanceRange.value = importance;
-        importanceRange.disabled = !parent || parent.children.length < 2;
-        importanceRange.style.setProperty("--control-color", "#6e6e73");
-        document.getElementById("importanceValue").value = `${importance}%`;
-
-        const progressRange = document.getElementById("progressRange");
-        progressRange.value = progress;
-        progressRange.disabled = node.children.length > 0;
-        progressRange.style.setProperty("--control-color", "#6e6e73");
-        document.getElementById("progressValue").value = `${progress}%`;
-      }
-
-      function scheduleSave() {
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(async () => {
-          workspace = await WorkspaceStore.save(workspace);
-          branchState = WorkspaceStore.toBranchState(workspace);
-          branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
-          rebuildLayout();
-          updateInspector();
-          draw();
-        }, 160);
-      }
-
-      function setImportance(node, nextValue) {
-        const parent = parentById.get(node.id);
-        if (!parent || parent.children.length < 2) return;
-        const siblings = parent.children.filter(child => child.id !== node.id);
-        const value = clamp(nextValue, 1, 95);
-        const remaining = 100 - value;
-        const total = siblings.reduce((sum, sibling) => sum + Math.max(.001, sibling.weight), 0) || siblings.length;
-        node.weight = value;
-        siblings.forEach(sibling => { sibling.weight = Math.max(.001, sibling.weight) / total * remaining; });
-        scheduleSave();
-        draw();
-      }
-
-      function containsNode(root, candidateId) {
-        let found = false;
-        walk(root, node => {
-          if (node.id === candidateId) found = true;
-        });
-        return found;
-      }
-
-      function validDropTarget(sourceId, targetId) {
-        if (!sourceId || !targetId || sourceId === targetId) return false;
-        const source = nodeById.get(sourceId);
-        return Boolean(source) && !containsNode(source, targetId);
-      }
-
-      function rebalanceChildren(parent) {
-        if (!parent?.children?.length) return;
-        const total = parent.children.reduce((sum, child) => sum + Math.max(.001, Number(child.weight) || 0), 0);
-        if (total <= .001) {
-          const equal = 100 / parent.children.length;
-          parent.children.forEach(child => { child.weight = equal; });
-          return;
-        }
-        parent.children.forEach(child => {
-          child.weight = Math.max(.001, Number(child.weight) || 0) / total * 100;
-        });
-      }
-
-      function moveNode(sourceId, targetId = null) {
-        const source = nodeById.get(sourceId);
-        const oldParent = parentById.get(sourceId);
-        const nextParent = targetId ? nodeById.get(targetId) : workspace.root;
-        if (!source || !oldParent || !nextParent || oldParent.id === nextParent.id) return false;
-        if (targetId && !validDropTarget(sourceId, targetId)) return false;
-
-        const oldIndex = oldParent.children.findIndex(child => child.id === sourceId);
-        if (oldIndex < 0) return false;
-        oldParent.children.splice(oldIndex, 1);
-        nextParent.children.push(source);
-        rebalanceChildren(oldParent);
-        rebalanceChildren(nextParent);
-        rebuildLayout();
-        scheduleSave();
-        return true;
-      }
-
-      function clearDragState() {
-        dragNodeId = null;
-        dragPoint = null;
-        dropTargetId = null;
-        pointer = null;
-        pointerMoved = false;
-        canvas.classList.remove("dragging");
-        canvas.style.cursor = hoveredId ? "grab" : "grab";
-      }
-
-      function fit() {
-        targetRotation = -.06;
-        targetZoom = fitZoom;
-      }
-
-      document.getElementById("fitButton").addEventListener("click", fit);
-      document.getElementById("inspectorClose").addEventListener("click", () => {
-        selectedId = null;
-        updateInspector();
-        draw();
-      });
-
-      document.getElementById("importanceRange").addEventListener("input", event => {
-        const node = nodeById.get(selectedId);
-        if (!node) return;
-        document.getElementById("importanceValue").value = `${Math.round(event.target.value)}%`;
-        setImportance(node, Number(event.target.value));
-      });
-
-      document.getElementById("progressRange").addEventListener("input", event => {
-        const node = nodeById.get(selectedId);
-        if (!node || node.children.length) return;
-        node.progress = clamp(Number(event.target.value), 0, 100);
-        document.getElementById("progressValue").value = `${Math.round(node.progress)}%`;
-        scheduleSave();
-        draw();
-      });
-
-      canvas.addEventListener("pointerdown", event => {
-        const rect = canvas.getBoundingClientRect();
-        const x = event.clientX - rect.left;
-        const y = event.clientY - rect.top;
-        const nodeId = hitAt(x, y);
-        pointer = {
-          id: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          canvasX: x,
-          canvasY: y,
-          mode: nodeId ? "node" : "rotate",
-          nodeId,
-          angle: Math.atan2(y - centerY, x - centerX),
-          rotation
-        };
-        pointerMoved = false;
-        canvas.setPointerCapture(event.pointerId);
-        canvas.classList.add("dragging");
-      });
-
-      canvas.addEventListener("pointermove", event => {
-        const rect = canvas.getBoundingClientRect();
-        if (pointer && pointer.id === event.pointerId) {
-          const dx = event.clientX - pointer.x;
-          const dy = event.clientY - pointer.y;
-          const distance = Math.hypot(dx, dy);
-          if (distance > 4) pointerMoved = true;
-
-          if (pointer.mode === "node") {
-            if (!pointerMoved) return;
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            dragNodeId = pointer.nodeId;
-            dragPoint = { x, y };
-            hoveredId = null;
-            const candidate = hitAt(x, y, dragNodeId, 12);
-            dropTargetId = validDropTarget(dragNodeId, candidate) ? candidate : null;
-            canvas.style.cursor = "grabbing";
-            draw();
-            return;
-          }
-
-          const angle = Math.atan2(event.clientY - rect.top - centerY, event.clientX - rect.left - centerX);
-          let delta = angle - pointer.angle;
-          if (delta > Math.PI) delta -= TAU;
-          if (delta < -Math.PI) delta += TAU;
-          rotation = targetRotation = pointer.rotation + delta;
-          draw();
-          return;
-        }
-        const id = hitAt(event.clientX - rect.left, event.clientY - rect.top);
-        if (id !== hoveredId) {
-          hoveredId = id;
-          draw();
-        }
-        canvas.style.cursor = hoveredId ? "grab" : "grab";
-      });
-
-      canvas.addEventListener("pointerup", event => {
-        if (!pointer || pointer.id !== event.pointerId) return;
-        const rect = canvas.getBoundingClientRect();
-        const x = event.clientX - rect.left;
-        const y = event.clientY - rect.top;
-
-        if (pointer.mode === "node" && pointerMoved) {
-          const sourceId = pointer.nodeId;
-          const candidate = hitAt(x, y, sourceId, 12);
-          if (validDropTarget(sourceId, candidate)) {
-            moveNode(sourceId, candidate);
-          } else if (!candidate && parentById.get(sourceId)?.id !== workspace.root.id) {
-            moveNode(sourceId, null);
-          }
-          selectedId = sourceId;
-          clearDragState();
-          updateInspector();
-          draw();
-          return;
-        }
-
-        if (!pointerMoved) {
-          selectedId = hitAt(x, y);
-          updateInspector();
-          draw();
-        }
-        pointer = null;
-        canvas.classList.remove("dragging");
-      });
-
-      canvas.addEventListener("pointercancel", () => {
-        clearDragState();
-        draw();
-      });
-      canvas.addEventListener("pointerleave", () => {
-        if (!pointer) {
-          hoveredId = null;
-          draw();
-        }
-      });
-      canvas.addEventListener("wheel", event => {
-        event.preventDefault();
-        targetZoom = clamp(targetZoom * (event.deltaY > 0 ? .92 : 1.08), Math.min(.55, fitZoom), 1.55);
-      }, { passive: false });
-      canvas.addEventListener("dblclick", fit);
-      canvas.addEventListener("keydown", event => {
-        if (event.key === "Escape") {
-          if (dragNodeId) clearDragState();
-          selectedId = null;
-          updateInspector();
-          draw();
-        }
-      });
-
-      function tick() {
-        rotation += (targetRotation - rotation) * .14;
-        zoom += (targetZoom - zoom) * .14;
-        draw();
-        requestAnimationFrame(tick);
-      }
-
-      new ResizeObserver(resize).observe(stage);
-      resize();
-      tick();
-    })();
-  </script>
+  <script src="tree-layout.js"></script>
+  <script src="tree-app.js"></script>
 </body>
 </html>

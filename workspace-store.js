@@ -217,6 +217,18 @@
     root.children.forEach(child => walk(child, callback, root, depth + 1));
   }
 
+  function ensureUniqueNodeIds(root) {
+    const used = new Set();
+    walk(root, node => {
+      const base = String(node.id || "node");
+      let next = base;
+      let suffix = 2;
+      while (used.has(next)) next = `${base}-${suffix++}`;
+      node.id = next;
+      used.add(next);
+    });
+  }
+
   function treeFromBranches(branches, rootName = "Мій простір") {
     const root = normalizeNode({ id: "root", name: rootName, color: "#46566f", weight: 100, children: [] });
     const source = Array.isArray(branches) ? branches : [];
@@ -281,6 +293,7 @@
   function normalizeWorkspace(source) {
     const safe = source && typeof source === "object" ? source : {};
     const root = normalizeNode(safe.root || { id: "root", name: "Мій простір", color: "#46566f", weight: 100, children: [] });
+    ensureUniqueNodeIds(root);
     root.weight = 100;
     normalizeWeights(root);
 
