@@ -229,6 +229,35 @@
     .tooltip span { color: #77777c; font-size: 11px; }
     [hidden] { display: none !important; }
 
+    .layer-switch {
+      position: absolute;
+      z-index: 9;
+      top: 10px;
+      right: 12px;
+      display: flex;
+      padding: 3px;
+      border-radius: 12px;
+      background: rgba(235,235,238,.88);
+      backdrop-filter: blur(18px);
+    }
+
+    .layer-switch button {
+      min-height: 32px;
+      padding: 6px 13px;
+      border: 0;
+      border-radius: 9px;
+      color: #77777c;
+      background: transparent;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .layer-switch button.active {
+      color: #1d1d1f;
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0,0,0,.13);
+    }
+
     .inspector {
       position: absolute;
       z-index: 15;
@@ -507,6 +536,7 @@
       }
       .btn-label { display: none; }
       .btn.primary { width: 30px; padding: 0; border-radius: 50%; }
+      .layer-switch button { min-height: 29px; padding: 5px 9px; font-size: 12px; }
     }
   </style>
 </head>
@@ -543,8 +573,12 @@
     <section class="workspace" id="workspace">
       <div class="stage" id="stage">
         <canvas id="mapCanvas" tabindex="0" aria-label="Інтерактивна радіальна карта напрямків" aria-describedby="mapDescription"></canvas>
-        <p class="sr-only" id="mapDescription">Центральний круг показує поточний фокус. Сектори навколо — вкладені напрямки. Їх ширина означає важливість, а темне радіальне заповнення — прогрес.</p>
+        <p class="sr-only" id="mapDescription">Центральний круг показує поточний фокус. Сектори навколо — вкладені екшени. Їх ширина означає важливість, темне радіальне заповнення — прогрес, а дуги зі стрілками — послідовність.</p>
         <nav class="map-nav" id="breadcrumbs" aria-label="Поточний рівень"></nav>
+        <div class="layer-switch" id="layerSwitch" aria-label="Шар відображення">
+          <button type="button" data-layer="structure" aria-pressed="false">Структура</button>
+          <button type="button" data-layer="sequence" class="active" aria-pressed="true">Послідовність</button>
+        </div>
         <div class="tooltip" id="tooltip" hidden></div>
 
         <div class="canvas-actions" id="canvasActions" hidden>
@@ -719,6 +753,7 @@
       const ui = {
         saveStatus: document.getElementById("saveStatus"),
         breadcrumbs: document.getElementById("breadcrumbs"),
+        layerSwitch: document.getElementById("layerSwitch"),
         export: document.getElementById("exportBtn"),
         reset: document.getElementById("resetBtn"),
         closeInspector: document.getElementById("closeInspectorBtn"),
@@ -759,6 +794,7 @@
       let ringWidth = 92;
       let hits = [];
       let hoverId = null;
+      let layerMode = "sequence";
       let selectionVisible = false;
       let progressDrag = null;
       let saveTimer = null;
@@ -1015,6 +1051,26 @@
         ctx.closePath();
       }
 
+      function sequenceChainsFor(parent) {
+        const childIds = parent.children.map(child => child.id);
+        return GraphProjections.sequenceChains(graph, childIds).filter(chain => chain.length > 1);
+      }
+
+      function orderedChildren(parent) {
+        const childrenById = new Map(parent.children.map(child => [child.id, child]));
+        return GraphProjections.sequenceChains(graph, parent.children.map(child => child.id))
+          .flat()
+          .map(id => childrenById.get(id))
+          .filter(Boolean);
+      }
+
+      function sequenceForAction(actionId) {
+        if (!actionId) return null;
+        const parent = findParent(actionId) || state.root;
+        const chain = sequenceChainsFor(parent).find(candidate => candidate.includes(actionId));
+        return chain ? { parent, chain } : null;
+      }
+
       function visibleLayout(focus) {
         const depth = Math.max(1, maxDepth(focus));
         const usableHeight = Math.max(300, cssHeight - 48);
@@ -1025,12 +1081,13 @@
 
         function place(parent, start, end, level) {
           if (parent.collapsed || !parent.children.length) return;
-          const total = parent.children.reduce((sum, child) => sum + child.weight, 0) || 1;
+          const children = orderedChildren(parent);
+          const total = children.reduce((sum, child) => sum + child.weight, 0) || 1;
           let cursor = start;
-          parent.children.forEach((node, index) => {
+          children.forEach((node, index) => {
             const span = (end - start) * node.weight / total;
             const nodeStart = cursor;
-            const nodeEnd = index === parent.children.length - 1 ? end : cursor + span;
+            const nodeEnd = index === children.length - 1 ? end : cursor + span;
             const inner = rootRadius + (level - 1) * ringWidth + 1;
             const outer = rootRadius + level * ringWidth - 1;
             layout.push({ node, start: nodeStart, end: nodeEnd, inner, outer, level, parent });
@@ -1117,6 +1174,88 @@
         ctx.restore();
       }
 
+      function polarPoint(radius, angle) {
+        return {
+          x: center.x + Math.cos(angle) * radius,
+          y: center.y + Math.sin(angle) * radius
+        };
+      }
+
+      function drawSequenceArrow(radius, angle, color, opacity) {
+        const point = polarPoint(radius, angle);
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.rotate(angle + Math.PI / 2);
+        ctx.fillStyle = rgba(color, opacity);
+        ctx.beginPath();
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-4, -3.5);
+        ctx.lineTo(-4, 3.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawStepBadge(item, radius, step, color, opacity) {
+        const angle = (item.start + item.end) / 2;
+        if ((item.end - item.start) * radius < 22) return;
+        const point = polarPoint(radius, angle);
+        ctx.save();
+        ctx.globalAlpha = opacity;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 9.5, 0, TAU);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = "#fff";
+        ctx.fillText(String(step), point.x, point.y + .5);
+        ctx.restore();
+      }
+
+      function drawSequenceChain(chain, layoutById) {
+        const items = chain.map(id => layoutById.get(id)).filter(Boolean);
+        if (items.length < 2) return;
+
+        const first = items[0];
+        const last = items[items.length - 1];
+        const activeId = hoverId || selectedId;
+        const active = chain.includes(activeId);
+        const color = first.parent.color;
+        const opacity = active ? .96 : .55;
+        const radius = first.outer - 11;
+        const startPadding = Math.min(.035, (first.end - first.start) * .16);
+        const endPadding = Math.min(.035, (last.end - last.start) * .16);
+        const start = first.start + startPadding;
+        const end = last.end - endPadding;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, radius, start, end);
+        ctx.strokeStyle = rgba(color, opacity);
+        ctx.lineWidth = active ? 3 : 1.8;
+        ctx.lineCap = "round";
+        ctx.stroke();
+        ctx.restore();
+
+        items.slice(0, -1).forEach(item => {
+          drawSequenceArrow(radius, item.end, color, opacity);
+        });
+        items.forEach((item, index) => {
+          drawStepBadge(item, radius, index + 1, color, active ? 1 : .72);
+        });
+      }
+
+      function drawSequenceLayer(layout) {
+        if (layerMode !== "sequence") return;
+        const layoutById = new Map(layout.map(item => [item.node.id, item]));
+        const parents = new Set(layout.map(item => item.parent));
+        parents.forEach(parent => {
+          sequenceChainsFor(parent).forEach(chain => drawSequenceChain(chain, layoutById));
+        });
+      }
+
       function draw() {
         const focus = findNode(focusId) || state.root;
         if (!findNode(focusId)) focusId = state.root.id;
@@ -1171,9 +1310,13 @@
             ctx.stroke();
           }
 
-          drawSectorLabel(item, progress);
-
           hits.push({ ...item, id: node.id });
+        });
+
+        drawSequenceLayer(layout);
+
+        layout.forEach(item => {
+          drawSectorLabel(item, nodeProgress(item.node) / 100);
         });
 
         const focusProgress = nodeProgress(focus);
@@ -1607,6 +1750,19 @@
         showToast("PNG експортовано");
       });
 
+      ui.layerSwitch.addEventListener("click", event => {
+        const button = event.target.closest("[data-layer]");
+        if (!button) return;
+        layerMode = button.dataset.layer;
+        ui.layerSwitch.querySelectorAll("[data-layer]").forEach(candidate => {
+          const active = candidate.dataset.layer === layerMode;
+          candidate.classList.toggle("active", active);
+          candidate.setAttribute("aria-pressed", String(active));
+        });
+        tooltip.hidden = true;
+        draw();
+      });
+
       ui.reset.addEventListener("click", () => {
         if (!window.confirm("Відновити початковий приклад? Поточна карта буде замінена.")) return;
         state = normalizeState(initialState());
@@ -1637,8 +1793,12 @@
           return;
         }
         const node = findNode(hit.id);
+        const sequence = sequenceForAction(node.id);
+        const sequenceText = sequence
+          ? ` · крок ${sequence.chain.indexOf(node.id) + 1} з ${sequence.chain.length}`
+          : "";
         canvas.style.cursor = "pointer";
-        tooltip.innerHTML = `<strong>${escapeHtml(node.name)}</strong><span>${Math.round(nodeProgress(node))}%${node.id === focusId ? "" : ` · ${Math.round(siblingShare(node))}% простору`}</span>`;
+        tooltip.innerHTML = `<strong>${escapeHtml(node.name)}</strong><span>${Math.round(nodeProgress(node))}%${node.id === focusId ? "" : ` · ${Math.round(siblingShare(node))}% простору`}${sequenceText}</span>`;
         tooltip.style.left = `${clamp(point.x + 14, 8, cssWidth - 228)}px`;
         tooltip.style.top = `${clamp(point.y + 14, 8, cssHeight - 64)}px`;
         tooltip.hidden = false;
