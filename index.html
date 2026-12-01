@@ -757,7 +757,7 @@
         <button class="btn primary icon-btn" id="addProjectBtn" type="button" aria-label="Додати гілку" title="Додати гілку">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <button class="btn icon-btn" id="addTaskBtn" type="button" disabled aria-label="Додати крок" title="Додати крок">
+        <button class="btn icon-btn" id="addTaskBtn" type="button" disabled aria-label="Додати екшен" title="Додати екшен">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M3 12h6m6 0h6"/></svg>
         </button>
         <span class="save-status" id="saveStatus" role="status" aria-live="polite">Збережено</span>
@@ -786,13 +786,13 @@
     <section class="workspace" id="workspace">
       <div class="stage" id="stage">
         <canvas id="plannerCanvas" tabindex="0" aria-label="Інтерактивне дерево гілок на часовій лінії" aria-describedby="canvasDescription"></canvas>
-        <p class="sr-only" id="canvasDescription">Натисніть на головну часову лінію, щоб створити відкриту кореневу гілку. Натисніть на кольорову гілку, щоб створити відкриту підгілку. Кроки додаються з панелі вибраної гілки. Перетягніть кінцеву точку відкритої гілки на main або іншу гілку, щоб завершити її. Порожня дата завершення повертає гілку у відкритий стан.</p>
+        <p class="sr-only" id="canvasDescription">Натисніть на головну часову лінію, щоб створити відкритий кореневий екшен. Натисніть на кольорову гілку, щоб створити декомпозицію. Екшени послідовності додаються з панелі вибраної гілки. Перетягніть кінцеву точку відкритої гілки на main або іншу гілку, щоб завершити її. Порожня дата завершення повертає гілку у відкритий стан.</p>
         <div class="canvas-tooltip" id="canvasTooltip" hidden></div>
         <div class="canvas-toolbar" id="canvasToolbar" hidden>
           <button class="canvas-tool" id="canvasAddBranchBtn" type="button" title="Додати підгілку" aria-label="Додати підгілку">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
           </button>
-          <button class="canvas-tool" id="canvasAddTaskBtn" type="button" title="Додати крок" aria-label="Додати крок">
+          <button class="canvas-tool" id="canvasAddTaskBtn" type="button" title="Додати екшен" aria-label="Додати екшен">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M3 12h6m6 0h6"/></svg>
           </button>
           <button class="canvas-tool" id="canvasDetailsBtn" type="button" title="Деталі" aria-label="Відкрити деталі">
@@ -846,9 +846,9 @@
         </form>
 
         <form class="form" id="taskForm" autocomplete="off">
-          <div class="selection-chip"><span class="selection-color" id="taskChip"></span><span id="taskProjectLabel">Крок гілки</span></div>
+          <div class="selection-chip"><span class="selection-color" id="taskChip"></span><span id="taskProjectLabel">Екшен послідовності</span></div>
           <div class="field">
-            <label for="taskName">Назва кроку</label>
+            <label for="taskName">Назва екшену</label>
             <input id="taskName" type="text" maxlength="26" />
           </div>
           <div class="field">
@@ -865,6 +865,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="action-graph.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
@@ -1884,7 +1885,7 @@
         }
         if (inlineTarget.type === "task") {
           const { task } = taskBySelection(inlineTarget);
-          if (task) task.label = safe || "Крок";
+          if (task) task.label = safe || "Екшен";
         }
         scheduleSave();
         refreshInspector();
@@ -1959,7 +1960,7 @@
           ui.taskName.value = task.label;
           ui.taskPosition.value = Math.round(task.at * 100);
           ui.taskChip.style.background = project.color;
-          ui.taskProjectLabel.textContent = `Крок · ${project.name}`;
+          ui.taskProjectLabel.textContent = `Екшен · ${project.name}`;
         }
 
         ui.timelineLabel.value = state.timelineLabel;
@@ -2078,17 +2079,35 @@
         }
       });
 
+      function branchDepth(branch) {
+        let depth = 0;
+        let current = branch;
+        const visited = new Set();
+        while (current?.parentId && !visited.has(current.id)) {
+          visited.add(current.id);
+          depth += 1;
+          current = projectById(current.parentId);
+        }
+        return depth;
+      }
+
       function nextProjectDefaults(parentId = null) {
         const palette = ["#6b3bd1", "#e0567a", "#1590c8", "#1b9d72", "#d69316"];
         const index = state.projects.length;
         const parent = projectById(parentId);
+        const siblings = parent
+          ? state.projects.filter(branch => branch.parentId === parent.id)
+          : [];
+        const color = parent
+          ? ActionGraph.deriveChildColor(parent.color, siblings.length, branchDepth(parent) + 1)
+          : palette[index % palette.length];
         const bounds = parent ? { min: parent.start, max: branchEnd(parent) } : { min: 0, max: state.duration };
         const range = bounds.max - bounds.min;
         const start = roundHalf(parent ? bounds.min + range * .18 : Math.min(state.duration - 3, 1 + (index % 5) * 1.4));
         const project = {
           id: uid("branch"), name: "Нова гілка", result: "Результат",
           parentId: parent?.id || null, mergeTargetId: parent?.id || null,
-          color: palette[index % palette.length], lane: -1,
+          color, lane: -1,
           start, end: null, tasks: []
         };
         project.lane = chooseLane(project.start, branchEnd(project), project.parentId);
@@ -2153,12 +2172,12 @@
         } else if (project.tasks.length) {
           at = clamp(Math.max(...project.tasks.map(t => t.at)) + .14, .08, .88);
         }
-        const task = { id: uid("task"), label: "Новий крок", at };
+        const task = { id: uid("action"), label: "Новий екшен", at };
         project.tasks.push(task);
         project.tasks.sort((a, b) => a.at - b.at);
         select({ type: "task", projectId: project.id, taskId: task.id });
         commitChange();
-        showToast("Крок додано");
+        showToast("Екшен додано");
         requestAnimationFrame(() => startInlineEdit({ type: "task", projectId: project.id, taskId: task.id, field: "label" }));
       }
 
@@ -2167,7 +2186,7 @@
         if (selected.type === "task") {
           const project = projectById(selected.projectId);
           if (project) project.tasks = project.tasks.filter(t => t.id !== selected.taskId);
-          showToast("Крок видалено");
+          showToast("Екшен видалено");
         } else {
           const removed = descendantIds(selected.projectId, true);
           state.projects = state.projects.filter(branch => !removed.has(branch.id));
@@ -2250,6 +2269,17 @@
         const project = projectById(selected?.projectId);
         if (!project) return;
         project.parentId = ui.projectParent.value || null;
+        const parent = projectById(project.parentId);
+        if (parent) {
+          const siblings = state.projects.filter(branch =>
+            branch.parentId === parent.id && branch.id !== project.id
+          );
+          project.color = ActionGraph.deriveChildColor(
+            parent.color,
+            siblings.length,
+            branchDepth(parent) + 1
+          );
+        }
         constrainBranch(project);
         project.lane = chooseLane(project.start, branchEnd(project), project.parentId, project.id);
         constrainConnectedBranches(project.id);
@@ -2306,7 +2336,7 @@
 
       bindTextInput(ui.taskName, value => {
         const { task } = taskBySelection(selected);
-        if (task) task.label = value || "Крок";
+        if (task) task.label = value || "Екшен";
       });
 
       ui.taskPosition.addEventListener("input", () => {

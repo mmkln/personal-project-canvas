@@ -87,10 +87,10 @@
       min-height: 0;
       overflow: hidden;
       background:
-        linear-gradient(rgba(32,32,30,.018) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(32,32,30,.018) 1px, transparent 1px),
         radial-gradient(circle at 50% 30%, rgba(255,255,255,.82), transparent 58%),
         var(--paper);
-      background-size: 100% 72px, auto, auto;
+      background-size: 72px 100%, auto, auto;
     }
 
     canvas {
@@ -113,17 +113,17 @@
     }
 
     .axis-note.sequence {
+      left: 50%;
+      top: 10px;
+      transform: translateX(-50%);
+    }
+
+    .axis-note.decomposition {
       left: 12px;
       top: 50%;
       writing-mode: vertical-rl;
       text-orientation: mixed;
       transform: translateY(-50%);
-    }
-
-    .axis-note.decomposition {
-      left: 50%;
-      top: 10px;
-      transform: translateX(-50%);
     }
 
     .legend {
@@ -251,8 +251,8 @@
 
     <section class="stage" id="stage">
       <canvas id="flowCanvas" tabindex="0" aria-label="Потокова карта декомпозиції"></canvas>
-      <div class="axis-note sequence">послідовність ↓</div>
-      <div class="axis-note decomposition">← декомпозиція →</div>
+      <div class="axis-note sequence">послідовність →</div>
+      <div class="axis-note decomposition">декомпозиція ↓</div>
       <div class="legend" aria-hidden="true">
         <span><i></i> структура</span>
         <span><i></i> прогрес</span>
@@ -281,10 +281,11 @@
         <p class="next" id="inspectorNext"></p>
       </aside>
 
-      <div class="empty" id="empty" hidden>Додайте сутності в Лобі — вони з’являться тут як потоки.</div>
+      <div class="empty" id="empty" hidden>Додайте екшени в Лобі — вони з’являться тут як потоки.</div>
     </section>
   </main>
 
+  <script src="action-graph.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
@@ -365,21 +366,21 @@
           if (node.id !== workspace.root.id && !node.children.length) leaves.push(node);
         });
 
-        const leftMargin = clamp(cssWidth * .07, 54, 100);
-        const rightMargin = clamp(cssWidth * .035, 30, 58);
-        const top = 58;
-        const bottom = Math.max(top + 180, cssHeight - 48);
-        const gap = clamp(cssWidth * .008, 5, 11);
+        const topMargin = clamp(cssHeight * .07, 54, 90);
+        const bottomMargin = clamp(cssHeight * .035, 30, 58);
+        const left = 58;
+        const right = Math.max(left + 180, cssWidth - 48);
+        const gap = clamp(cssHeight * .008, 5, 11);
         const totalGap = Math.max(0, leaves.length - 1) * gap;
-        const available = Math.max(220, cssWidth - leftMargin - rightMargin - totalGap);
+        const available = Math.max(220, cssHeight - topMargin - bottomMargin - totalGap);
         const totalMass = leaves.reduce((sum, leaf) => sum + globalWeightById.get(leaf.id), 0) || 1;
-        let cursor = leftMargin;
+        let cursor = topMargin;
 
         leaves.forEach((leaf, index) => {
-          const width = available * globalWeightById.get(leaf.id) / totalMass;
-          const right = index === leaves.length - 1 ? cssWidth - rightMargin : cursor + width;
-          intervalById.set(leaf.id, { left: cursor, right });
-          cursor = right + gap;
+          const height = available * globalWeightById.get(leaf.id) / totalMass;
+          const bottom = index === leaves.length - 1 ? cssHeight - bottomMargin : cursor + height;
+          intervalById.set(leaf.id, { top: cursor, bottom });
+          cursor = bottom + gap;
         });
 
         function resolveInterval(node) {
@@ -387,8 +388,8 @@
           if (existing) return existing;
           const children = node.children.map(resolveInterval);
           const interval = {
-            left: Math.min(...children.map(value => value.left)),
-            right: Math.max(...children.map(value => value.right))
+            top: Math.min(...children.map(value => value.top)),
+            bottom: Math.max(...children.map(value => value.bottom))
           };
           intervalById.set(node.id, interval);
           return interval;
@@ -396,14 +397,14 @@
 
         workspace.root.children.forEach(resolveInterval);
 
-        const plotHeight = bottom - top;
-        const rootWidth = Math.min(320, Math.max(130, (cssWidth - leftMargin - rightMargin) * .28));
-        const rootCenter = cssWidth * .5;
-        const rootSource = { left: rootCenter - rootWidth / 2, right: rootCenter + rootWidth / 2 };
+        const plotWidth = right - left;
+        const rootHeight = Math.min(320, Math.max(130, (cssHeight - topMargin - bottomMargin) * .28));
+        const rootCenter = cssHeight * .5;
+        const rootSource = { top: rootCenter - rootHeight / 2, bottom: rootCenter + rootHeight / 2 };
 
-        function stageY(depth) {
+        function stageX(depth) {
           const fraction = .18 + depth * (.58 / Math.max(2, maxDepth));
-          return top + plotHeight * fraction;
+          return left + plotWidth * fraction;
         }
 
         function place(parent, parentItem = null, depth = 1) {
@@ -412,29 +413,29 @@
             ? parentItem.target
             : rootSource;
           const total = children.reduce((sum, child) => sum + Math.max(.001, child.weight), 0) || 1;
-          let sourceCursor = sourceContainer.left;
+          let sourceCursor = sourceContainer.top;
 
           children.forEach((node, index) => {
-            const sourceRight = index === children.length - 1
-              ? sourceContainer.right
-              : sourceCursor + (sourceContainer.right - sourceContainer.left) * Math.max(.001, node.weight) / total;
+            const sourceBottom = index === children.length - 1
+              ? sourceContainer.bottom
+              : sourceCursor + (sourceContainer.bottom - sourceContainer.top) * Math.max(.001, node.weight) / total;
             const target = intervalById.get(node.id);
             const branch = branchById.get(node.id);
             const completed = !node.children.length && branch?.end != null;
-            const startY = parentItem ? parentItem.endY : top;
-            const endY = node.children.length
-              ? Math.max(startY + 68, stageY(depth))
+            const startX = parentItem ? parentItem.endX : left;
+            const endX = node.children.length
+              ? Math.max(startX + 68, stageX(depth))
               : completed
-                ? bottom - plotHeight * .11
-                : bottom;
+                ? right - plotWidth * .11
+                : right;
             const item = {
               node,
               parentItem,
               depth,
-              source: { left: sourceCursor, right: sourceRight },
+              source: { top: sourceCursor, bottom: sourceBottom },
               target,
-              startY,
-              endY,
+              startX,
+              endX,
               completed,
               phase: ((index + 1) * 1.47 + depth * .62) % (Math.PI * 2)
             };
@@ -442,7 +443,7 @@
             layout.push(item);
             itemById.set(node.id, item);
             place(node, item, depth + 1);
-            sourceCursor = sourceRight;
+            sourceCursor = sourceBottom;
           });
         }
 
@@ -479,43 +480,43 @@
 
       function sectionAt(item, t) {
         const morph = smooth(clamp(t / .72, 0, 1));
-        const wave = Math.sin(Math.PI * t) * Math.sin(item.phase) * Math.min(12, (item.target.right - item.target.left) * .06);
+        const wave = Math.sin(Math.PI * t) * Math.sin(item.phase) * Math.min(12, (item.target.bottom - item.target.top) * .06);
         return {
-          left: lerp(item.source.left, item.target.left, morph) + wave,
-          right: lerp(item.source.right, item.target.right, morph) + wave,
-          y: lerp(item.startY, item.endY, t)
+          top: lerp(item.source.top, item.target.top, morph) + wave,
+          bottom: lerp(item.source.bottom, item.target.bottom, morph) + wave,
+          x: lerp(item.startX, item.endX, t)
         };
       }
 
       function bandPath(item, fraction = 1) {
         const steps = 24;
-        const left = [];
-        const right = [];
+        const top = [];
+        const bottom = [];
         for (let i = 0; i <= steps; i++) {
           const section = sectionAt(item, i / steps);
-          left.push({ x: section.left, y: section.y });
-          right.push({ x: lerp(section.left, section.right, fraction), y: section.y });
+          top.push({ x: section.x, y: section.top });
+          bottom.push({ x: section.x, y: lerp(section.top, section.bottom, fraction) });
         }
         const path = new Path2D();
-        path.moveTo(left[0].x, left[0].y);
-        left.slice(1).forEach(point => path.lineTo(point.x, point.y));
-        [...right].reverse().forEach(point => path.lineTo(point.x, point.y));
+        path.moveTo(top[0].x, top[0].y);
+        top.slice(1).forEach(point => path.lineTo(point.x, point.y));
+        [...bottom].reverse().forEach(point => path.lineTo(point.x, point.y));
         path.closePath();
         return path;
       }
 
       function drawGrid() {
         const lines = 9;
-        const top = 58;
-        const bottom = Math.max(top + 180, cssHeight - 48);
+        const left = 58;
+        const right = Math.max(left + 180, cssWidth - 48);
         ctx.save();
         ctx.strokeStyle = "rgba(32,32,30,.12)";
         ctx.lineWidth = 1;
         for (let i = 0; i <= lines; i++) {
-          const y = lerp(top, bottom, i / lines);
+          const x = lerp(left, right, i / lines);
           ctx.beginPath();
-          ctx.moveTo(38, y + .5);
-          ctx.lineTo(cssWidth - 22, y + .5);
+          ctx.moveTo(x + .5, 38);
+          ctx.lineTo(x + .5, cssHeight - 22);
           ctx.stroke();
         }
         ctx.restore();
@@ -566,13 +567,14 @@
           const focused = !related || related.has(item.node.id);
           if (!focused && selectedId) return;
           const section = sectionAt(item, item.node.children.length ? .62 : .72);
-          const width = section.right - section.left;
+          const height = section.bottom - section.top;
           const text = labelText(item);
           const size = item.depth === 1 ? 14 : 12;
           ctx.font = `${item.depth === 1 ? 750 : 650} ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
           const textWidth = ctx.measureText(text).width;
-          if (width < Math.min(68, textWidth * .72) && item.node.id !== selectedId && item.node.id !== hoveredId) return;
-          const box = { x: (section.left + section.right) / 2 - textWidth / 2, y: section.y - size / 2, width: textWidth, height: size + 2 };
+          if (height < size + 3 && item.node.id !== selectedId && item.node.id !== hoveredId) return;
+          const centerY = (section.top + section.bottom) / 2;
+          const box = { x: section.x - textWidth / 2, y: centerY - size / 2, width: textWidth, height: size + 2 };
           if (placed.some(other => box.x < other.x + other.width + 8 && box.x + box.width + 8 > other.x && box.y < other.y + other.height + 5 && box.y + box.height + 5 > other.y)) return;
           placed.push(box);
 
@@ -582,23 +584,25 @@
           ctx.lineJoin = "round";
           ctx.strokeStyle = "rgba(247,246,240,.86)";
           ctx.lineWidth = 4;
-          ctx.strokeText(text, (section.left + section.right) / 2, section.y);
+          ctx.strokeText(text, section.x, centerY);
           ctx.fillStyle = item.node.id === selectedId || item.node.id === hoveredId ? item.node.color : "rgba(26,26,24,.88)";
-          ctx.fillText(text, (section.left + section.right) / 2, section.y);
+          ctx.fillText(text, section.x, centerY);
           ctx.restore();
         });
       }
 
       function drawEnds() {
-        const top = 58;
-        const bottom = Math.max(top + 180, cssHeight - 48);
+        const top = clamp(cssHeight * .07, 54, 90);
+        const left = 58;
+        const right = Math.max(left + 180, cssWidth - 48);
         ctx.save();
         ctx.font = "700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
         ctx.textAlign = "left";
         ctx.fillStyle = "rgba(32,32,30,.48)";
-        ctx.fillText("ПОЧАТОК", 42, top - 12);
+        ctx.fillText("ПОЧАТОК", left, top - 12);
         ctx.fillStyle = "rgba(32,32,30,.78)";
-        ctx.fillText("ЗАРАЗ", 42, bottom + 22);
+        ctx.textAlign = "right";
+        ctx.fillText("ЗАРАЗ", right, top - 12);
         ctx.restore();
       }
 

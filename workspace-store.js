@@ -1,7 +1,8 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "personal-workspace-v1";
+  const STORAGE_KEY = "personal-action-graph-v3";
+  const LEGACY_WORKSPACE_KEY = "personal-workspace-v1";
   const LEGACY_RADIAL_KEY = "personal-radial-map-v1";
   const LEGACY_BRANCH_KEY = "personal-branches-v2";
   const LEGACY_BRANCH_KEY_V1 = "personal-project-branches-v1";
@@ -78,6 +79,7 @@
   ]);
   let bridgePromise = null;
   let requestSequence = 0;
+  let graphCache = null;
 
   function readLocal(key) {
     try {
@@ -162,8 +164,8 @@
   function cloneTasks(tasks) {
     return Array.isArray(tasks)
       ? tasks.map((task, index) => ({
-          id: task?.id || `task-${Date.now().toString(36)}-${index}`,
-          label: String(task?.label || "Новий крок"),
+          id: task?.id || `action-${Date.now().toString(36)}-${index}`,
+          label: String(task?.label || "Новий екшен"),
           at: clamp(numberOr(task?.at, .5), 0, 1)
         }))
       : [];
@@ -184,7 +186,7 @@
     const safe = source && typeof source === "object" ? source : {};
     return {
       id: safe.id || `node-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      name: String(safe.name || "Нова сутність"),
+      name: String(safe.name || "Новий екшен"),
       color: /^#[0-9a-f]{6}$/i.test(safe.color || "") ? safe.color : DEFAULT_COLOR,
       weight: clamp(numberOr(safe.weight, 1), 0.001, 100),
       progress: clamp(numberOr(safe.progress, 0), 0, 100),
@@ -311,14 +313,254 @@
     };
   }
 
-  async function save(workspace) {
-    const normalized = normalizeWorkspace(workspace);
+  function relationKey(type, from, to) {
+    return `${type}:${from}:${to}`;
+  }
+
+  function legacyWorkspaceToGraph(workspaceSource, baseGraphSource = null) {
+    if (!window.ActionGraph) throw new Error("ActionGraph must be loaded before WorkspaceStore");
+    const workspace = normalizeWorkspace(workspaceSource);
+    const baseGraph = baseGraphSource ? ActionGraph.normalizeWorkspace(baseGraphSource) : ActionGraph.normalizeWorkspace({ name: workspace.root.name });
+    const baseActions = new Map(baseGraph.actions.map(action => [action.id, action]));
+    const baseRelations = new Map(baseGraph.relations.map(relation => [relationKey(relation.type, relation.from, relation.to), relation]));
+    const actions = [];
+    const relations = baseGraph.relations.filter(relation => relation.type === "blocking" || (relation.type === "sequence" && relation.meta?.source !== "legacy-task"));
+    const actionIds = new Set();
+    const positions = {};
+    const steps = {};
+
+    function pushAction(input) {
+      if (actionIds.has(input.id)) return baseActions.get(input.id) || input;
+      const previous = baseActions.get(input.id) || {};
+      const action = ActionGraph.normalizeAction({ ...previous, ...input, id: input.id, meta: { ...(previous.meta || {}), ...(input.meta || {}) } });
+      actionIds.add(action.id);
+      actions.push(action);
+      return action;
+    }
+
+    function pushRelation(input) {
+      const previous = baseRelations.get(relationKey(input.type, input.from, input.to));
+      relations.push(ActionGraph.normalizeRelation({ ...previous, ...input, id: previous?.id || input.id }));
+    }
+
+    function visit(node, parentId = null, order = 0) {
+      pushAction({
+        id: node.id,
+        name: node.name,
+        color: node.color,
+        status: node.timeline?.end == null ? "active" : "completed",
+        progress: node.progress,
+        next: node.next,
+        result: node.result,
+        due: node.due,
+        notes: node.notes,
+        collapsed: node.collapsed
+      });
+
+      if (parentId) {
+        pushRelation({
+          type: "decomposition",
+          from: parentId,
+          to: node.id,
+          weight: node.weight,
+          order,
+          meta: { presentation: "branch" }
+        });
+      }
+
+      const timeline = normalizeTimeline(node.timeline) || {};
+      positions[node.id] = {
+        start: Math.max(0, numberOr(timeline.start, 0)),
+        end: timeline.end == null ? null : Math.max(0, numberOr(timeline.end, 0)),
+        lane: numberOr(timeline.lane, 0),
+        mergeTargetId: timeline.mergeTargetId || null
+      };
+
+      const tasks = cloneTasks(timeline.tasks);
+      if (tasks.length) {
+        steps[node.id] = tasks.map(task => ({ actionId: task.id, at: task.at }));
+        tasks.forEach((task, taskIndex) => {
+          const previousStep = baseActions.get(task.id);
+          pushAction({
+            id: task.id,
+            name: task.label,
+            color: node.color,
+            status: previousStep?.status || "planned",
+            progress: previousStep?.progress || 0,
+            meta: { ...(previousStep?.meta || {}), legacyStep: true }
+          });
+          pushRelation({
+            type: "decomposition",
+            from: node.id,
+            to: task.id,
+            weight: 1,
+            order: taskIndex,
+            meta: { presentation: "step", source: "legacy-task" }
+          });
+          if (taskIndex > 0) {
+            pushRelation({
+              type: "sequence",
+              from: tasks[taskIndex - 1].id,
+              to: task.id,
+              order: taskIndex - 1,
+              meta: { source: "legacy-task", parentActionId: node.id }
+            });
+          }
+        });
+      }
+
+      node.children.forEach((child, childIndex) => visit(child, node.id, childIndex));
+    }
+
+    workspace.root.children.forEach((child, index) => visit(child, null, index));
+    const retainedRelations = relations.filter(relation => actionIds.has(relation.from) && actionIds.has(relation.to));
+    return ActionGraph.normalizeWorkspace({
+      version: 3,
+      name: workspace.root.name,
+      actions,
+      relations: retainedRelations,
+      viewState: {
+        ...(baseGraph.viewState || {}),
+        branches: {
+          ...(baseGraph.viewState?.branches || {}),
+          duration: workspace.duration,
+          timelineLabel: workspace.timelineLabel,
+          positions,
+          steps
+        }
+      }
+    });
+  }
+
+  function graphToLegacyWorkspace(graphSource) {
+    if (!window.ActionGraph) throw new Error("ActionGraph must be loaded before WorkspaceStore");
+    const graph = ActionGraph.normalizeWorkspace(graphSource);
+    const branchesView = graph.viewState?.branches || {};
+    const stepIds = new Set(Object.values(branchesView.steps || {}).flat().map(step => step.actionId));
+    graph.relations.forEach(relation => {
+      if (relation.type === "decomposition" && relation.meta?.presentation === "step") stepIds.add(relation.to);
+    });
+    const decompositionRelations = graph.relations
+      .filter(relation => relation.type === "decomposition" && relation.meta?.presentation !== "step" && !stepIds.has(relation.from) && !stepIds.has(relation.to))
+      .sort((a, b) => a.order - b.order);
+    const parentByChild = new Map();
+    const childrenByParent = new Map();
+    decompositionRelations.forEach(relation => {
+      if (parentByChild.has(relation.to)) return;
+      parentByChild.set(relation.to, relation.from);
+      if (!childrenByParent.has(relation.from)) childrenByParent.set(relation.from, []);
+      childrenByParent.get(relation.from).push(relation.to);
+    });
+    const colorCache = new Map();
+    const depthCache = new Map();
+
+    function displayColor(actionId) {
+      if (colorCache.has(actionId)) return colorCache.get(actionId);
+      const action = ActionGraph.actionById(graph, actionId);
+      const parentId = parentByChild.get(actionId);
+      if (!action || !parentId) {
+        const color = action?.color || "#6e5ce6";
+        colorCache.set(actionId, color);
+        depthCache.set(actionId, 0);
+        return color;
+      }
+
+      const parentAction = ActionGraph.actionById(graph, parentId);
+      if (!parentAction) {
+        colorCache.set(actionId, action.color);
+        depthCache.set(actionId, 0);
+        return action.color;
+      }
+
+      const parentDisplayColor = displayColor(parentId);
+      const siblings = childrenByParent.get(parentId) || [];
+      const siblingIndex = Math.max(0, siblings.indexOf(actionId));
+      const depth = (depthCache.get(parentId) || 0) + 1;
+      const automatic = action.meta?.colorMode === "auto"
+        || action.color.toLowerCase() === parentAction.color.toLowerCase();
+      const color = automatic
+        ? ActionGraph.deriveChildColor(parentDisplayColor, siblingIndex, depth)
+        : action.color;
+      colorCache.set(actionId, color);
+      depthCache.set(actionId, depth);
+      return color;
+    }
+    const nodes = new Map();
+
+    graph.actions.forEach(action => {
+      if (stepIds.has(action.id)) return;
+      const position = branchesView.positions?.[action.id] || {};
+      const tasks = (branchesView.steps?.[action.id] || [])
+        .map(step => {
+          const stepAction = ActionGraph.actionById(graph, step.actionId);
+          return stepAction ? { id: stepAction.id, label: stepAction.name, at: clamp(numberOr(step.at, .5), 0, 1) } : null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.at - b.at);
+      nodes.set(action.id, normalizeNode({
+        id: action.id,
+        name: action.name,
+        color: displayColor(action.id),
+        weight: 1,
+        progress: action.progress,
+        next: action.next,
+        result: action.result,
+        due: action.due,
+        notes: action.notes,
+        collapsed: action.collapsed,
+        timeline: {
+          start: position.start,
+          end: position.end,
+          lane: position.lane,
+          mergeTargetId: position.mergeTargetId,
+          tasks
+        },
+        children: []
+      }));
+    });
+
+    decompositionRelations.forEach(relation => {
+      if (parentByChild.get(relation.to) !== relation.from) return;
+      const child = nodes.get(relation.to);
+      const parent = nodes.get(relation.from);
+      if (!child || !parent) return;
+      child.weight = relation.weight || 1;
+      parent.children.push(child);
+    });
+
+    const root = normalizeNode({ id: "root", name: graph.name, color: "#46566f", weight: 100, children: [] });
+    nodes.forEach((node, id) => {
+      if (!parentByChild.has(id)) root.children.push(node);
+    });
+    normalizeWeights(root);
+
+    const workspace = normalizeWorkspace({
+      version: 3,
+      duration: branchesView.duration || 12,
+      timelineLabel: branchesView.timelineLabel || graph.name,
+      root
+    });
+    Object.defineProperty(workspace, "__graph", { value: graph, configurable: true, enumerable: false, writable: true });
+    return workspace;
+  }
+
+  async function saveGraph(graphSource) {
+    if (!window.ActionGraph) throw new Error("ActionGraph must be loaded before WorkspaceStore");
+    const normalized = ActionGraph.normalizeWorkspace(graphSource);
+    graphCache = normalized;
     await writeShared(STORAGE_KEY, normalized);
     return normalized;
   }
 
-  async function load(options = {}) {
-    const unified = await readShared(STORAGE_KEY) || readLocal(STORAGE_KEY);
+  async function loadGraph(options = {}) {
+    if (graphCache) return graphCache;
+    const storedGraph = await readShared(STORAGE_KEY) || readLocal(STORAGE_KEY);
+    if (storedGraph?.version === 3 && Array.isArray(storedGraph.actions)) {
+      graphCache = ActionGraph.normalizeWorkspace(storedGraph);
+      return graphCache;
+    }
+
+    const unified = await readShared(LEGACY_WORKSPACE_KEY) || readLocal(LEGACY_WORKSPACE_KEY);
     const radial = readLocal(LEGACY_RADIAL_KEY);
     const legacyBranches = readLocal(LEGACY_BRANCH_KEY) || readLocal(LEGACY_BRANCH_KEY_V1);
 
@@ -345,7 +587,21 @@
     }
 
     attachLegacyTimelines(workspace.root, legacyBranches);
-    return await save(workspace);
+    graphCache = legacyWorkspaceToGraph(workspace);
+    await writeShared(STORAGE_KEY, graphCache);
+    return graphCache;
+  }
+
+  async function save(workspaceSource) {
+    if (workspaceSource?.version === 3 && Array.isArray(workspaceSource.actions)) return saveGraph(workspaceSource);
+    const baseGraph = workspaceSource?.__graph || graphCache || await loadGraph();
+    const graph = legacyWorkspaceToGraph(workspaceSource, baseGraph);
+    await saveGraph(graph);
+    return graphToLegacyWorkspace(graph);
+  }
+
+  async function load(options = {}) {
+    return graphToLegacyWorkspace(await loadGraph(options));
   }
 
   function toBranchState(workspaceSource) {
@@ -471,9 +727,14 @@
 
   window.WorkspaceStore = {
     STORAGE_KEY,
+    LEGACY_WORKSPACE_KEY,
     load,
     save,
+    loadGraph,
+    saveGraph,
     normalizeWorkspace,
+    legacyWorkspaceToGraph,
+    graphToLegacyWorkspace,
     toBranchState,
     applyBranchState
   };

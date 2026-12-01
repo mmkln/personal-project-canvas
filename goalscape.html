@@ -549,7 +549,7 @@
           <button class="canvas-action open" id="canvasOpenBtn" type="button" aria-label="Відкрити сектор" title="Відкрити сектор">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h12M13 8l4 4-4 4"/></svg>
           </button>
-          <button class="canvas-action add" id="canvasAddBtn" type="button" aria-label="Додати підсектор" title="Додати підсектор">
+          <button class="canvas-action add" id="canvasAddBtn" type="button" aria-label="Додати дочірній екшен" title="Додати дочірній екшен">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
           </button>
           <button class="canvas-action more" id="canvasMoreBtn" type="button" aria-label="Редагувати сектор" title="Редагувати сектор">
@@ -613,7 +613,7 @@
         <div class="inspector-actions">
           <button class="action primary" id="addChildBtn" type="button">Додати всередину</button>
           <button class="action" id="collapseBtn" type="button">Згорнути</button>
-          <button class="action danger" id="deleteBtn" type="button">Видалити сектор</button>
+          <button class="action danger" id="deleteBtn" type="button">Видалити екшен</button>
         </div>
       </aside>
     </section>
@@ -621,6 +621,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="action-graph.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
@@ -778,7 +779,7 @@
           const safe = node || {};
           return {
             id: safe.id || uid("sector"),
-            name: String(safe.name || "Новий сектор"),
+            name: String(safe.name || "Новий екшен"),
             color: /^#[0-9a-f]{6}$/i.test(safe.color || "") ? safe.color : PALETTE[index % PALETTE.length],
             weight: clamp(Number(safe.weight) || 1, 1, 100),
             progress: clamp(Number(safe.progress) || 0, 0, 100),
@@ -1200,7 +1201,7 @@
           ctx.textAlign = "center";
           ctx.font = "500 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
           ctx.fillStyle = "rgba(29,29,31,.4)";
-          ctx.fillText("Додайте підсектор, щоб розкласти цей напрямок", center.x, center.y + rootRadius + 30);
+          ctx.fillText("Додайте дочірній екшен, щоб декомпозувати цей напрямок", center.x, center.y + rootRadius + 30);
           ctx.restore();
         }
 
@@ -1376,7 +1377,7 @@
         ui.progress.value = Math.round(progress);
         ui.progressValue.textContent = `${Math.round(progress)}%`;
         ui.progress.disabled = node.children.length > 0;
-        ui.progressNote.textContent = node.children.length ? "Розраховується з прогресу підсекторів." : "Заповнюється від зовнішнього краю до центру.";
+        ui.progressNote.textContent = node.children.length ? "Розраховується з прогресу дочірніх екшенів." : "Заповнюється від зовнішнього краю до центру.";
         ui.next.value = node.next;
         ui.notes.value = node.notes;
         renderSubgoals(node);
@@ -1429,7 +1430,7 @@
         parent.collapsed = false;
         const child = {
           id: uid("sector"),
-          name: "Новий сектор",
+          name: "Новий екшен",
           color: PALETTE[(parent.children.length + levelOf(parent.id)) % PALETTE.length],
           weight: 100,
           progress: 0,
@@ -1452,7 +1453,7 @@
         const parent = node && findParent(node.id);
         if (!node || !parent) return;
         const message = node.children.length
-          ? `Видалити «${node.name}» разом з усіма підсекторами?`
+          ? `Видалити «${node.name}» разом з усіма дочірніми екшенами?`
           : `Видалити «${node.name}»?`;
         if (!window.confirm(message)) return;
         parent.children = parent.children.filter(child => child.id !== node.id);
@@ -1461,7 +1462,7 @@
         selectedId = parent.id;
         commit();
         setInspectorOpen(false);
-        showToast("Сектор видалено");
+        showToast("Екшен видалено");
       }
 
       function moveSelected(newParentId) {
@@ -1476,7 +1477,7 @@
         newParent.collapsed = false;
         if (!pathTo(selectedId).some(item => item.id === focusId)) focusId = state.root.id;
         commit();
-        showToast("Сектор переміщено");
+        showToast("Екшен переміщено");
       }
 
       function bindText(input, key) {

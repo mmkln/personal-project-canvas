@@ -10,7 +10,7 @@
   }
 
   function cardSize(node, compact, depth) {
-    const label = String(node?.name || "").trim() || "Нова сутність";
+    const label = String(node?.name || "").trim() || "Новий екшен";
     const fontSize = depth === 1 ? (compact ? 13 : 15) : depth === 2 ? 13 : 12;
     const fontWeight = depth === 1 ? 700 : depth === 2 ? 620 : 560;
     if (measureContext) measureContext.font = `${fontWeight} ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;

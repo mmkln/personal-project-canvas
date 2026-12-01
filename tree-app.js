@@ -1,15 +1,16 @@
 (async () => {
   "use strict";
 
-  const SVG_NS = "http://www.w3.org/2000/svg";
   const stage = document.getElementById("stage");
   const viewport = document.getElementById("treeViewport");
-  const linksLayer = document.getElementById("treeLinks");
+  const canvas = document.getElementById("treeCanvas");
+  const ctx = canvas.getContext("2d");
   const nodesLayer = document.getElementById("treeNodes");
   const inspector = document.getElementById("inspector");
   const empty = document.getElementById("empty");
 
-  let workspace = await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій простір" });
+  let graph = await WorkspaceStore.loadGraph({ duration: 12, timelineLabel: "Мій простір" });
+  let workspace = WorkspaceStore.graphToLegacyWorkspace(graph);
   let branchState = WorkspaceStore.toBranchState(workspace);
   let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
   let layout = null;
@@ -66,12 +67,22 @@
     };
   }
 
-  function polarPoint(angle, radius) {
-    const center = stageCenter();
-    return {
-      x: center.x + Math.cos(angle) * radius * view.zoom,
-      y: center.y + Math.sin(angle) * radius * view.zoom
-    };
+  function prepareCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, viewport.clientWidth);
+    const height = Math.max(1, viewport.clientHeight);
+    const pixelWidth = Math.round(width * dpr);
+    const pixelHeight = Math.round(height * dpr);
+
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
   }
 
   function rectangleEdge(from, toward, width, height) {
@@ -95,16 +106,11 @@
     }
     const selected = nodeById.get(id);
     if (selected) walk(selected, node => ids.add(node.id));
+    graph.relations.forEach(relation => {
+      if (relation.from === id) ids.add(relation.to);
+      if (relation.to === id) ids.add(relation.from);
+    });
     return ids;
-  }
-
-  function addPath(pathData, className, parentId, childId) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", pathData);
-    path.setAttribute("class", className);
-    if (parentId) path.dataset.parentId = parentId;
-    if (childId) path.dataset.childId = childId;
-    linksLayer.appendChild(path);
   }
 
   function vector(angle) {
@@ -122,89 +128,145 @@
     return Math.hypot(b.x - a.x, b.y - a.y);
   }
 
-  function radialCurve(start, end, startAngle, endAngle) {
+  function curveGeometry(fromItem, toItem, bend = 0) {
+    const fromCenter = screenPoint(fromItem);
+    const toCenter = screenPoint(toItem);
+    const start = rectangleEdge(
+      fromCenter,
+      toCenter,
+      fromItem.size.width * view.zoom,
+      fromItem.size.height * view.zoom
+    );
+    const end = rectangleEdge(
+      toCenter,
+      fromCenter,
+      toItem.size.width * view.zoom,
+      toItem.size.height * view.zoom
+    );
     const distance = pointDistance(start, end);
-    const handle = Math.max(18, distance * .42);
-    const c1 = pointOffset(start, vector(startAngle), handle);
-    const c2 = pointOffset(end, vector(endAngle), -handle);
-    return `M ${start.x} ${start.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`;
+    const handle = Math.max(24, distance * .38);
+    const c1 = pointOffset(start, vector(fromItem.angle), handle);
+    const c2 = pointOffset(end, vector(toItem.angle), -handle);
+
+    if (bend) {
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const length = Math.max(1, Math.hypot(dx, dy));
+      const normal = { x: -dy / length, y: dx / length };
+      c1.x += normal.x * bend;
+      c1.y += normal.y * bend;
+      c2.x += normal.x * bend;
+      c2.y += normal.y * bend;
+    }
+
+    return { start, c1, c2, end };
+  }
+
+  function curvePath(curve) {
+    const path = new Path2D();
+    path.moveTo(curve.start.x, curve.start.y);
+    path.bezierCurveTo(
+      curve.c1.x,
+      curve.c1.y,
+      curve.c2.x,
+      curve.c2.y,
+      curve.end.x,
+      curve.end.y
+    );
+    return path;
+  }
+
+  function drawArrow(curve, color) {
+    const angle = Math.atan2(curve.end.y - curve.c2.y, curve.end.x - curve.c2.x);
+    const size = 6;
+    ctx.beginPath();
+    ctx.moveTo(curve.end.x, curve.end.y);
+    ctx.lineTo(
+      curve.end.x - Math.cos(angle - .55) * size,
+      curve.end.y - Math.sin(angle - .55) * size
+    );
+    ctx.moveTo(curve.end.x, curve.end.y);
+    ctx.lineTo(
+      curve.end.x - Math.cos(angle + .55) * size,
+      curve.end.y - Math.sin(angle + .55) * size
+    );
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  function drawBlockMarker(curve, color) {
+    const angle = Math.atan2(curve.end.y - curve.c2.y, curve.end.x - curve.c2.x);
+    const normal = angle + Math.PI / 2;
+    const size = 5;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(
+      curve.end.x + Math.cos(normal) * size,
+      curve.end.y + Math.sin(normal) * size
+    );
+    ctx.lineTo(
+      curve.end.x - Math.cos(normal) * size,
+      curve.end.y - Math.sin(normal) * size
+    );
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  function drawDecomposition() {
+    const related = relatedIds(selectedId);
+    layout.nodes.forEach(parentItem => {
+      parentItem.children.forEach(childItem => {
+        const isRelated = !related
+          || related.has(parentItem.node.id)
+          || related.has(childItem.node.id);
+        ctx.save();
+        ctx.strokeStyle = "rgba(60,60,67,.48)";
+        ctx.lineWidth = isRelated ? 1.6 : 1.2;
+        ctx.globalAlpha = isRelated ? 1 : .11;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke(curvePath(curveGeometry(parentItem, childItem)));
+        ctx.restore();
+      });
+    });
+  }
+
+  function drawGraphRelations(type) {
+    const color = type === "sequence" ? "#3478f6" : "#ff453a";
+    const bend = type === "sequence" ? 9 : -9;
+
+    graph.relations
+      .filter(relation => relation.type === type)
+      .forEach(relation => {
+        const fromItem = itemById.get(relation.from);
+        const toItem = itemById.get(relation.to);
+        if (!fromItem || !toItem) return;
+
+        const involved = selectedId === relation.from || selectedId === relation.to;
+        const curve = curveGeometry(fromItem, toItem, bend);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = involved ? 2.2 : 1.4;
+        ctx.globalAlpha = selectedId
+          ? involved ? .95 : .055
+          : type === "sequence" ? .38 : .24;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        if (type === "blocking") ctx.setLineDash([6, 5]);
+        ctx.stroke(curvePath(curve));
+        if (type === "sequence") drawArrow(curve, color);
+        else drawBlockMarker(curve, color);
+        ctx.restore();
+      });
   }
 
   function renderLinks() {
-    linksLayer.replaceChildren();
-    linksLayer.setAttribute("viewBox", `0 0 ${stage.clientWidth} ${stage.clientHeight}`);
+    prepareCanvas();
     if (!layout) return;
-    const related = relatedIds(selectedId);
-
-    layout.nodes.forEach(parentItem => {
-      if (!parentItem.children.length) return;
-      const parentPoint = screenPoint(parentItem);
-      const nearestChildRadius = Math.min(...parentItem.children.map(child => child.radius));
-      const forkRadius = parentItem.radius + (nearestChildRadius - parentItem.radius) * .44;
-      const junction = polarPoint(parentItem.angle, forkRadius);
-      const start = rectangleEdge(
-        parentPoint,
-        junction,
-        parentItem.size.width * view.zoom,
-        parentItem.size.height * view.zoom
-      );
-      const branchRelated = !related
-        || related.has(parentItem.node.id)
-        || parentItem.children.some(child => related.has(child.node.id));
-      const trunkClass = branchRelated ? "tree-link tree-trunk is-related" : "tree-link tree-trunk is-muted";
-
-      if (parentItem.children.length === 1) {
-        const childItem = parentItem.children[0];
-        const childPoint = screenPoint(childItem);
-        const end = rectangleEdge(
-          childPoint,
-          start,
-          childItem.size.width * view.zoom,
-          childItem.size.height * view.zoom
-        );
-        addPath(
-          radialCurve(start, end, parentItem.angle, childItem.angle),
-          trunkClass,
-          parentItem.node.id,
-          childItem.node.id
-        );
-        return;
-      }
-
-      const trunkHandle = pointDistance(start, junction) * .42;
-      const parentDirection = vector(parentItem.angle);
-      const trunkC1 = pointOffset(start, parentDirection, trunkHandle);
-      const trunkC2 = pointOffset(junction, parentDirection, -trunkHandle * .35);
-      addPath(
-        `M ${start.x} ${start.y} C ${trunkC1.x} ${trunkC1.y} ${trunkC2.x} ${trunkC2.y} ${junction.x} ${junction.y}`,
-        trunkClass,
-        parentItem.node.id,
-        null
-      );
-
-      parentItem.children.forEach(childItem => {
-        const childPoint = screenPoint(childItem);
-        const end = rectangleEdge(
-          childPoint,
-          junction,
-          childItem.size.width * view.zoom,
-          childItem.size.height * view.zoom
-        );
-        const childRelated = !related || related.has(childItem.node.id);
-        const twigClass = childRelated ? "tree-link tree-twig is-related" : "tree-link tree-twig is-muted";
-        const branchLength = pointDistance(junction, end);
-        const parentDirection = vector(parentItem.angle);
-        const childDirection = vector(childItem.angle);
-        const twigC1 = pointOffset(junction, parentDirection, branchLength * .38);
-        const twigC2 = pointOffset(end, childDirection, -branchLength * .36);
-        addPath(
-          `M ${junction.x} ${junction.y} C ${twigC1.x} ${twigC1.y} ${twigC2.x} ${twigC2.y} ${end.x} ${end.y}`,
-          twigClass,
-          parentItem.node.id,
-          childItem.node.id
-        );
-      });
-    });
+    drawDecomposition();
+    drawGraphRelations("sequence");
+    drawGraphRelations("blocking");
   }
 
   function createNodeElement(item) {
@@ -339,6 +401,7 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       workspace = await WorkspaceStore.save(workspace);
+      graph = await WorkspaceStore.loadGraph();
       branchState = WorkspaceStore.toBranchState(workspace);
       branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
       rebuildScene();
