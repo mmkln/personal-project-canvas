@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Дошка — Простір</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1d1d1f;
+      --muted: #77777c;
+      --hairline: rgba(26, 26, 30, .1);
+      --surface: rgba(255,255,255,.92);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { color: var(--ink); background: #f7f7f5; }
+    button, input { font: inherit; }
+
+    .app { display: grid; grid-template-rows: 53px minmax(0, 1fr); width: 100%; height: 100%; }
+    .topbar {
+      position: relative; z-index: 20; display: flex; align-items: center; gap: 12px;
+      padding: 0 10px; border-bottom: 1px solid var(--hairline); background: rgba(250,250,249,.9);
+      backdrop-filter: blur(20px) saturate(1.2);
+    }
+    .brand { margin-right: 4px; font-size: 19px; font-weight: 720; letter-spacing: -.4px; }
+    .view-switch { display: flex; align-items: center; min-width: 0; overflow-x: auto; scrollbar-width: none; background: #ececee; border-radius: 11px; }
+    .view-switch::-webkit-scrollbar { display: none; }
+    .view-tab, .top-action {
+      min-height: 34px; padding: 7px 11px; border: 0; border-radius: 10px; color: #6b6b70;
+      background: transparent; text-decoration: none; font-size: 14px; font-weight: 650; white-space: nowrap;
+    }
+    .view-tab.active { color: var(--ink); background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.13); }
+    .top-actions { display: flex; gap: 7px; margin-left: auto; }
+    .top-action { color: #4d4d52; background: rgba(0,0,0,.045); cursor: pointer; }
+
+    .stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+    .board-viewport {
+      position: absolute; inset: 0; overflow: hidden; touch-action: none; outline: none; cursor: grab;
+      background-color: #fafaf8;
+      background-image: linear-gradient(rgba(40,40,44,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(40,40,44,.035) 1px, transparent 1px);
+      background-size: 48px 48px;
+    }
+    .board-viewport.is-panning { cursor: grabbing; }
+    .board-canvas, .board-cards { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .board-canvas { pointer-events: none; }
+    .board-cards { pointer-events: none; }
+    .board-card {
+      --node-color: #6e5ce6;
+      position: absolute; display: grid; grid-template-columns: 19px minmax(0,1fr) auto; align-items: center; gap: 8px;
+      width: 188px; height: 44px; padding: 0 12px 0 10px; border: 1px solid color-mix(in srgb, var(--node-color) 31%, #d8d8dd);
+      border-radius: 13px; color: #242428; background: rgba(255,255,255,.96); box-shadow: 0 5px 15px rgba(0,0,0,.055);
+      transform: translate(-50%, -50%) scale(var(--node-scale, 1)); transform-origin: center; pointer-events: auto; cursor: pointer;
+      transition: opacity .16s ease, box-shadow .16s ease, border-color .16s ease;
+    }
+    .board-card:hover { box-shadow: 0 8px 22px rgba(0,0,0,.1); }
+    .board-card.root { font-weight: 700; background: color-mix(in srgb, var(--node-color) 5%, white); }
+    .board-card.selected { border-color: var(--node-color); box-shadow: 0 0 0 3px color-mix(in srgb, var(--node-color) 19%, transparent), 0 9px 24px rgba(0,0,0,.12); }
+    .board-card.muted { opacity: .25; }
+    .node-dot { width: 10px; height: 10px; border: 3px solid var(--node-color); border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--node-color) 14%, transparent); }
+    .node-name { overflow: hidden; font-size: 13px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+    .node-progress { color: #85858b; font-size: 11px; font-variant-numeric: tabular-nums; }
+
+    .axis-x, .axis-y, .hint, .legend {
+      position: absolute; z-index: 6; color: #85858a; font-size: 11px; font-weight: 650; letter-spacing: .01em; pointer-events: none;
+    }
+    .axis-x { left: 50%; top: 14px; transform: translateX(-50%); }
+    .axis-y { left: 13px; top: 50%; transform: translate(-50%,-50%) rotate(-90deg); }
+    .hint, .legend { bottom: 12px; padding: 7px 9px; border: 1px solid rgba(0,0,0,.07); border-radius: 9px; background: rgba(255,255,255,.82); backdrop-filter: blur(12px); }
+    .hint { left: 12px; }
+    .legend { right: 12px; }
+
+    .fit-button {
+      position: absolute; z-index: 8; right: 12px; top: 12px; min-width: 36px; height: 34px; border: 1px solid rgba(0,0,0,.09);
+      border-radius: 11px; color: #525258; background: rgba(255,255,255,.9); box-shadow: 0 3px 12px rgba(0,0,0,.06); cursor: pointer;
+    }
+    .inspector {
+      position: absolute; z-index: 12; right: 12px; top: 58px; width: min(310px, calc(100vw - 24px)); padding: 15px;
+      border: 1px solid rgba(0,0,0,.1); border-radius: 16px; background: rgba(255,255,255,.95); box-shadow: 0 18px 48px rgba(0,0,0,.14);
+      backdrop-filter: blur(22px) saturate(1.15);
+    }
+    .inspector[hidden], .empty[hidden] { display: none; }
+    .inspector-head { display: grid; grid-template-columns: 12px minmax(0,1fr) 28px; gap: 9px; align-items: center; }
+    .inspector-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--selected-color, #6e5ce6); }
+    .inspector-title { overflow: hidden; font-size: 16px; font-weight: 720; text-overflow: ellipsis; white-space: nowrap; }
+    .inspector-close { width: 28px; height: 28px; border: 0; border-radius: 50%; color: #777; background: #f0f0f2; cursor: pointer; }
+    .inspector-path { margin: 9px 0 12px; color: #85858b; font-size: 11px; line-height: 1.4; }
+    .inspector-row { display: flex; justify-content: space-between; gap: 12px; margin: 9px 0; color: #5f5f64; font-size: 12px; }
+    .inspector-row strong { color: #252529; font-weight: 650; text-align: right; }
+    .progress-head { display: flex; justify-content: space-between; margin-top: 15px; font-size: 12px; font-weight: 650; }
+    .progress-input { width: 100%; margin: 9px 0 2px; accent-color: var(--selected-color, #6e5ce6); }
+    .empty { position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%,-50%); color: #8a8a8f; font-size: 14px; }
+
+    @media (max-width: 760px) {
+      .app { grid-template-rows: 49px minmax(0,1fr); }
+      .brand { display: none; }
+      .view-tab { padding-inline: 8px; }
+      .hint, .legend, .axis-y { display: none; }
+      .inspector { top: auto; bottom: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">Простір</div>
+      <nav class="view-switch" aria-label="Режим відображення">
+        <a class="view-tab" href="index.html">Гілки</a>
+        <a class="view-tab" href="goalscape.html">Лобі</a>
+        <a class="view-tab" href="space.html">3D</a>
+        <a class="view-tab" href="ultra.html">Ультра</a>
+        <a class="view-tab" href="flows.html">Потоки</a>
+        <a class="view-tab" href="tree.html">Дерево</a>
+        <a class="view-tab active" href="board.html" aria-current="page">Дошка</a>
+      </nav>
+      <div class="top-actions"><button class="top-action" id="topFit" type="button">Вписати</button></div>
+    </header>
+
+    <section class="stage">
+      <div class="board-viewport" id="boardViewport" tabindex="0" aria-label="Двовісна дошка екшенів">
+        <canvas class="board-canvas" id="boardCanvas" aria-hidden="true"></canvas>
+        <div class="board-cards" id="boardCards"></div>
+      </div>
+      <div class="axis-x">послідовність →</div>
+      <div class="axis-y">декомпозиція ↓</div>
+      <button class="fit-button" id="fitButton" type="button" title="Вписати дошку">⌗</button>
+      <div class="hint">Фон — перемістити · колесо — масштаб · картка — вибрати</div>
+      <div class="legend">сіре ↓ декомпозиція · кольорове → послідовність · червоне ⊣ блокування</div>
+      <aside class="inspector" id="inspector" hidden>
+        <div class="inspector-head">
+          <span class="inspector-dot"></span>
+          <div class="inspector-title" id="inspectorTitle"></div>
+          <button class="inspector-close" id="inspectorClose" type="button" aria-label="Закрити">×</button>
+        </div>
+        <div class="inspector-path" id="inspectorPath"></div>
+        <div class="inspector-row"><span>Стан</span><strong id="inspectorStatus"></strong></div>
+        <div class="inspector-row"><span>Зв’язки</span><strong id="inspectorRelations"></strong></div>
+        <label>
+          <span class="progress-head"><span>Прогрес</span><span id="inspectorProgressValue"></span></span>
+          <input class="progress-input" id="inspectorProgress" type="range" min="0" max="100" step="1">
+        </label>
+      </aside>
+      <div class="empty" id="empty" hidden>Додайте екшени в будь-якому іншому режимі.</div>
+    </section>
+  </main>
+
+  <script src="action-graph.js"></script>
+  <script src="graph-projections.js"></script>
+  <script src="workspace-store.js"></script>
+  <script src="board-layout.js"></script>
+  <script src="board-app.js"></script>
+</body>
+</html>

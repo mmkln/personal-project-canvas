@@ -239,12 +239,6 @@
     workspace.relations = workspace.relations.filter(relation => relation.from !== actionId && relation.to !== actionId);
     const branches = workspace.viewState?.branches;
     if (branches?.positions) delete branches.positions[actionId];
-    if (branches?.steps) {
-      delete branches.steps[actionId];
-      Object.keys(branches.steps).forEach(parentId => {
-        branches.steps[parentId] = branches.steps[parentId].filter(step => step.actionId !== actionId);
-      });
-    }
   }
 
   function wouldCreateCycle(workspace, candidate) {

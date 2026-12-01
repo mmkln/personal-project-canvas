@@ -187,6 +187,7 @@
         <a class="view-tab" href="ultra.html">Ультра</a>
         <a class="view-tab" href="flows.html">Потоки</a>
         <a class="view-tab" href="tree.html">Дерево</a>
+        <a class="view-tab" href="board.html">Дошка</a>
       </nav>
 
       <div class="camera-switch" aria-label="Ракурс">
@@ -218,6 +219,7 @@
   </main>
 
   <script src="action-graph.js"></script>
+  <script src="graph-projections.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
@@ -231,12 +233,9 @@
       const empty = document.getElementById("empty");
       const cameraButtons = [...document.querySelectorAll(".camera-button")];
 
-      const workspace = await WorkspaceStore.load({
-        fallbackRoot: { id: "root", name: "Мій простір", color: "#46566f", weight: 100, children: [] },
-        duration: 12,
-        timelineLabel: "Мій час — main"
-      });
-      const branchState = WorkspaceStore.toBranchState(workspace);
+      const graph = await WorkspaceStore.loadGraph();
+      const workspace = GraphProjections.workspace(graph);
+      const branchState = GraphProjections.branches(graph);
       const branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
 
       let cssWidth = 1;

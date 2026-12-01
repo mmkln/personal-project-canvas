@@ -521,6 +521,7 @@
           <a class="view-tab" href="ultra.html">Ультра</a>
           <a class="view-tab" href="flows.html">Потоки</a>
           <a class="view-tab" href="tree.html">Дерево</a>
+          <a class="view-tab" href="board.html">Дошка</a>
         </nav>
       </div>
 
@@ -622,12 +623,12 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="action-graph.js"></script>
+  <script src="graph-projections.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
       "use strict";
 
-      const STORAGE_KEY = WorkspaceStore.STORAGE_KEY;
       const TAU = Math.PI * 2;
       const START_ANGLE = -Math.PI / 2;
       const PALETTE = ["#6e5ce6", "#0071e3", "#00a88f", "#ff8a00", "#e44d7a", "#5576c8", "#8d62d9", "#2f9f57"];
@@ -745,6 +746,7 @@
         remove: document.getElementById("deleteBtn")
       };
 
+      let graph = null;
       let state = await loadState();
       let selectedId = state.root.id;
       let focusId = state.root.id;
@@ -762,14 +764,8 @@
       let toastTimer = null;
 
       async function loadState() {
-        const workspace = await WorkspaceStore.load({
-          fallbackRoot: initialState().root,
-          duration: 12,
-          timelineLabel: "Мій час — main"
-        });
-        const normalized = normalizeState(workspace);
-        await WorkspaceStore.save(normalized);
-        return normalized;
+        graph = await WorkspaceStore.loadGraph();
+        return normalizeState(GraphProjections.workspace(graph));
       }
 
       function normalizeState(source) {
@@ -793,8 +789,7 @@
                   start: Number(safe.timeline.start) || 0,
                   end: safe.timeline.end == null || safe.timeline.end === "" ? null : Number(safe.timeline.end),
                   lane: Number(safe.timeline.lane) || 0,
-                  mergeTargetId: safe.timeline.mergeTargetId || null,
-                  tasks: Array.isArray(safe.timeline.tasks) ? safe.timeline.tasks : []
+                  mergeTargetId: safe.timeline.mergeTargetId || null
                 }
               : null,
             children: Array.isArray(safe.children) ? safe.children.map((child, i) => normalize(child, i)) : []
@@ -946,10 +941,12 @@
         ui.saveStatus.classList.add("visible");
         saveTimer = setTimeout(async () => {
           try {
-            await WorkspaceStore.save(state);
+            graph = GraphProjections.applyHierarchy(graph, state);
+            graph = await WorkspaceStore.saveGraph(graph);
             ui.saveStatus.textContent = "Збережено";
           } catch (error) {
-            state = normalizeState(await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій час — main" }));
+            graph = await WorkspaceStore.loadGraph();
+            state = normalizeState(GraphProjections.workspace(graph));
             if (!findNode(focusId)) focusId = state.root.id;
             if (!findNode(selectedId)) selectedId = focusId;
             ui.saveStatus.textContent = "Не збережено";
@@ -1616,7 +1613,8 @@
         selectedId = state.root.id;
         selectionVisible = false;
         setInspectorOpen(false);
-        WorkspaceStore.save(state);
+        graph = GraphProjections.applyHierarchy(graph, state);
+        WorkspaceStore.saveGraph(graph);
         ui.reset.closest("details")?.removeAttribute("open");
         renderInspector();
         updateCanvasActions();
@@ -1699,7 +1697,8 @@
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
           event.preventDefault();
-          WorkspaceStore.save(state);
+          graph = GraphProjections.applyHierarchy(graph, state);
+          WorkspaceStore.saveGraph(graph);
           showToast("Карту збережено");
         }
       });

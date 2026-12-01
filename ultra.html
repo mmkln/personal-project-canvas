@@ -243,6 +243,7 @@
         <a class="view-tab active" href="ultra.html" aria-current="page">Ультра</a>
         <a class="view-tab" href="flows.html">Потоки</a>
         <a class="view-tab" href="tree.html">Дерево</a>
+        <a class="view-tab" href="board.html">Дошка</a>
       </nav>
 
       <div class="camera-switch" aria-label="Ракурс">
@@ -288,6 +289,7 @@
   </main>
 
   <script src="action-graph.js"></script>
+  <script src="graph-projections.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
@@ -301,61 +303,9 @@
       const inspector = document.getElementById("inspector");
       const cameraButtons = [...document.querySelectorAll(".camera-button")];
 
-      const fallbackRoot = {
-        id: "root",
-        name: "Мій простір",
-        color: "#46566f",
-        weight: 100,
-        children: [
-          {
-            id: "digital",
-            name: "Цифрові продукти",
-            color: "#7357e8",
-            weight: 34,
-            progress: 33,
-            next: "Обрати наступний реліз",
-            children: [
-              { id: "workspace", name: "Персональний простір", color: "#7357e8", weight: 58, progress: 46, children: [] },
-              { id: "ai-tool", name: "AI-інструмент", color: "#8e6bef", weight: 42, progress: 22, children: [] }
-            ]
-          },
-          {
-            id: "opportunities",
-            name: "Нові можливості",
-            color: "#13ad9f",
-            weight: 24,
-            progress: 28,
-            children: [
-              { id: "partnership", name: "Партнерство", color: "#13ad9f", weight: 54, progress: 34, children: [] },
-              { id: "market", name: "Новий ринок", color: "#39bcae", weight: 46, progress: 18, children: [] }
-            ]
-          },
-          {
-            id: "growth",
-            name: "Професійний розвиток",
-            color: "#3e8fe6",
-            weight: 25,
-            progress: 41,
-            children: [
-              { id: "systems", name: "Системне мислення", color: "#3e8fe6", weight: 57, progress: 52, children: [] },
-              { id: "design", name: "Product design", color: "#65a7ef", weight: 43, progress: 27, children: [] }
-            ]
-          },
-          {
-            id: "creative",
-            name: "Творчість",
-            color: "#ee6683",
-            weight: 17,
-            progress: 37,
-            children: [
-              { id: "concepts", name: "Візуальні концепції", color: "#ee6683", weight: 100, progress: 37, children: [] }
-            ]
-          }
-        ]
-      };
-
-      let workspace = await WorkspaceStore.load({ fallbackRoot, duration: 12, timelineLabel: "Мій простір" });
-      let branchState = WorkspaceStore.toBranchState(workspace);
+      let graph = await WorkspaceStore.loadGraph();
+      let workspace = GraphProjections.workspace(graph);
+      let branchState = GraphProjections.branches(graph);
       let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
       let layout = [];
       let itemById = new Map();
@@ -854,8 +804,10 @@
       function scheduleSave() {
         clearTimeout(saveTimer);
         saveTimer = setTimeout(async () => {
-          workspace = await WorkspaceStore.save(workspace);
-          branchState = WorkspaceStore.toBranchState(workspace);
+          graph = GraphProjections.applyHierarchy(graph, workspace);
+          graph = await WorkspaceStore.saveGraph(graph);
+          workspace = GraphProjections.workspace(graph);
+          branchState = GraphProjections.branches(graph);
           branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
         }, 160);
       }

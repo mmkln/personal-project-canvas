@@ -241,6 +241,7 @@
         <a class="view-tab" href="ultra.html">Ультра</a>
         <a class="view-tab active" href="flows.html" aria-current="page">Потоки</a>
         <a class="view-tab" href="tree.html">Дерево</a>
+        <a class="view-tab" href="board.html">Дошка</a>
       </nav>
 
       <div class="map-switch" aria-label="Відображення потоків">
@@ -286,6 +287,7 @@
   </main>
 
   <script src="action-graph.js"></script>
+  <script src="graph-projections.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
@@ -298,8 +300,9 @@
       const empty = document.getElementById("empty");
       const modeButtons = [...document.querySelectorAll(".map-button")];
 
-      let workspace = await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій простір" });
-      let branchState = WorkspaceStore.toBranchState(workspace);
+      let graph = await WorkspaceStore.loadGraph();
+      let workspace = GraphProjections.workspace(graph);
+      let branchState = GraphProjections.branches(graph);
       let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
       let layout = [];
       let hits = [];
@@ -700,12 +703,14 @@
         clearTimeout(saveTimer);
         saveTimer = setTimeout(async () => {
           try {
-            workspace = await WorkspaceStore.save(workspace);
+            graph = GraphProjections.applyHierarchy(graph, workspace);
+            graph = await WorkspaceStore.saveGraph(graph);
           } catch (error) {
-            workspace = await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій простір" });
+            graph = await WorkspaceStore.loadGraph();
             console.warn(error.message || "Нелогічний зв’язок");
           }
-          branchState = WorkspaceStore.toBranchState(workspace);
+          workspace = GraphProjections.workspace(graph);
+          branchState = GraphProjections.branches(graph);
           branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
           if (selectedId && !branchById.has(selectedId)) selectedId = null;
           rebuildLayout();

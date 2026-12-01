@@ -10,8 +10,8 @@
   const empty = document.getElementById("empty");
 
   let graph = await WorkspaceStore.loadGraph({ duration: 12, timelineLabel: "Мій простір" });
-  let workspace = WorkspaceStore.graphToLegacyWorkspace(graph);
-  let branchState = WorkspaceStore.toBranchState(workspace);
+  let workspace = GraphProjections.workspace(graph);
+  let branchState = GraphProjections.branches(graph);
   let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
   let layout = null;
   let itemById = new Map();
@@ -401,14 +401,14 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       try {
-        workspace = await WorkspaceStore.save(workspace);
-        graph = await WorkspaceStore.loadGraph();
+        graph = GraphProjections.applyHierarchy(graph, workspace);
+        graph = await WorkspaceStore.saveGraph(graph);
       } catch (error) {
         graph = await WorkspaceStore.loadGraph();
-        workspace = WorkspaceStore.graphToLegacyWorkspace(graph);
         console.warn(error.message || "Нелогічний зв’язок");
       }
-      branchState = WorkspaceStore.toBranchState(workspace);
+      workspace = GraphProjections.workspace(graph);
+      branchState = GraphProjections.branches(graph);
       branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
       if (selectedId && !branchById.has(selectedId)) selectedId = null;
       rebuildScene();

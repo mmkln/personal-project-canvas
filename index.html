@@ -750,6 +750,7 @@
           <a class="view-tab" href="ultra.html">Ультра</a>
           <a class="view-tab" href="flows.html">Потоки</a>
           <a class="view-tab" href="tree.html">Дерево</a>
+          <a class="view-tab" href="board.html">Дошка</a>
         </nav>
       </div>
 
@@ -757,7 +758,7 @@
         <button class="btn primary icon-btn" id="addProjectBtn" type="button" aria-label="Додати гілку" title="Додати гілку">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <button class="btn icon-btn" id="addTaskBtn" type="button" disabled aria-label="Додати екшен" title="Додати екшен">
+        <button class="btn icon-btn" id="addNextActionBtn" type="button" disabled aria-label="Додати наступний екшен" title="Додати наступний екшен">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M3 12h6m6 0h6"/></svg>
         </button>
         <span class="save-status" id="saveStatus" role="status" aria-live="polite">Збережено</span>
@@ -786,13 +787,13 @@
     <section class="workspace" id="workspace">
       <div class="stage" id="stage">
         <canvas id="plannerCanvas" tabindex="0" aria-label="Інтерактивне дерево гілок на часовій лінії" aria-describedby="canvasDescription"></canvas>
-        <p class="sr-only" id="canvasDescription">Натисніть на головну часову лінію, щоб створити відкритий кореневий екшен. Натисніть на кольорову гілку, щоб створити декомпозицію. Екшени послідовності додаються з панелі вибраної гілки. Перетягніть кінцеву точку відкритої гілки на main або іншу гілку, щоб завершити її. Порожня дата завершення повертає гілку у відкритий стан.</p>
+        <p class="sr-only" id="canvasDescription">Натисніть на головну часову лінію, щоб створити кореневий екшен. Натисніть на кольорову гілку, щоб створити дочірній екшен. Наступний екшен створюється як повноцінний Action того самого рівня зі зв’язком sequence.</p>
         <div class="canvas-tooltip" id="canvasTooltip" hidden></div>
         <div class="canvas-toolbar" id="canvasToolbar" hidden>
           <button class="canvas-tool" id="canvasAddBranchBtn" type="button" title="Додати підгілку" aria-label="Додати підгілку">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
           </button>
-          <button class="canvas-tool" id="canvasAddTaskBtn" type="button" title="Додати екшен" aria-label="Додати екшен">
+          <button class="canvas-tool" id="canvasAddNextBtn" type="button" title="Додати наступний екшен" aria-label="Додати наступний екшен">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M3 12h6m6 0h6"/></svg>
           </button>
           <button class="canvas-tool" id="canvasDetailsBtn" type="button" title="Деталі" aria-label="Відкрити деталі">
@@ -845,19 +846,6 @@
           <div class="range-meta"><span id="projectRangeStart">тиждень 0</span><span id="projectRangeEnd">тиждень 12</span></div>
         </form>
 
-        <form class="form" id="taskForm" autocomplete="off">
-          <div class="selection-chip"><span class="selection-color" id="taskChip"></span><span id="taskProjectLabel">Екшен послідовності</span></div>
-          <div class="field">
-            <label for="taskName">Назва екшену</label>
-            <input id="taskName" type="text" maxlength="26" />
-          </div>
-          <div class="field">
-            <label for="taskPosition">Позиція на гілці</label>
-            <input id="taskPosition" type="range" min="8" max="88" step="1" />
-          </div>
-          <div class="range-meta"><span>раніше</span><span>пізніше</span></div>
-        </form>
-
         <button class="delete-action" id="deleteBtn" type="button" disabled>Видалити</button>
       </aside>
     </section>
@@ -866,12 +854,12 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="action-graph.js"></script>
+  <script src="graph-projections.js"></script>
   <script src="workspace-store.js"></script>
   <script>
     (async () => {
       "use strict";
 
-      const STORAGE_KEY = WorkspaceStore.STORAGE_KEY;
       const canvas = document.getElementById("plannerCanvas");
       const ctx = canvas.getContext("2d");
       const stage = document.getElementById("stage");
@@ -883,18 +871,17 @@
         closeInspector: document.getElementById("closeInspectorBtn"),
         canvasToolbar: document.getElementById("canvasToolbar"),
         canvasAddBranch: document.getElementById("canvasAddBranchBtn"),
-        canvasAddTask: document.getElementById("canvasAddTaskBtn"),
+        canvasAddNext: document.getElementById("canvasAddNextBtn"),
         canvasDetails: document.getElementById("canvasDetailsBtn"),
         canvasTooltip: document.getElementById("canvasTooltip"),
         inlineEditor: document.getElementById("inlineEditor"),
         addProject: document.getElementById("addProjectBtn"),
-        addTask: document.getElementById("addTaskBtn"),
+        addNext: document.getElementById("addNextActionBtn"),
         remove: document.getElementById("deleteBtn"),
         reset: document.getElementById("resetBtn"),
         export: document.getElementById("exportBtn"),
         empty: document.getElementById("emptyState"),
         projectForm: document.getElementById("projectForm"),
-        taskForm: document.getElementById("taskForm"),
         projectName: document.getElementById("projectName"),
         projectResult: document.getElementById("projectResult"),
         projectParent: document.getElementById("projectParent"),
@@ -904,10 +891,6 @@
         projectEnd: document.getElementById("projectEnd"),
         projectRangeStart: document.getElementById("projectRangeStart"),
         projectRangeEnd: document.getElementById("projectRangeEnd"),
-        taskName: document.getElementById("taskName"),
-        taskPosition: document.getElementById("taskPosition"),
-        taskChip: document.getElementById("taskChip"),
-        taskProjectLabel: document.getElementById("taskProjectLabel"),
         saveStatus: document.getElementById("saveStatus"),
         timelineLabel: document.getElementById("timelineLabel"),
         duration: document.getElementById("durationInput")
@@ -919,35 +902,20 @@
         branches: [
           {
             id: "branch-a", name: "Цифрові продукти", result: "Власна платформа", color: "#7b28d8", lane: -1, parentId: null, mergeTargetId: null,
-            start: 0.7, end: 8.2,
-            tasks: [
-              { id: "a-1", label: "Дослідження", at: .22 },
-              { id: "a-2", label: "Прототип", at: .49 },
-              { id: "a-3", label: "Перевірка", at: .73 }
-            ]
+            start: 0.7, end: 8.2
           },
           {
             id: "branch-b", name: "Персональний простір", result: "MVP", color: "#ff720d", lane: -2, parentId: "branch-a", mergeTargetId: null,
-            start: 1.8, end: 5.8,
-            tasks: [
-              { id: "b-1", label: "План", at: .27 },
-              { id: "b-2", label: "Робота", at: .54 },
-              { id: "b-3", label: "Фіналізація", at: .79 }
-            ]
+            start: 1.8, end: 5.8
           },
           {
             id: "branch-c", name: "Новий ринок", result: "Партнерство", color: "#08ae9e", lane: 1, parentId: null, mergeTargetId: null,
-            start: 6.5, end: 11.1,
-            tasks: [
-              { id: "c-1", label: "Старт", at: .25 },
-              { id: "c-2", label: "Ітерація", at: .52 },
-              { id: "c-3", label: "Готово", at: .76 }
-            ]
+            start: 6.5, end: 11.1
           }
         ]
       });
 
-      let workspaceState = null;
+      let graph = null;
       let state = await loadState();
       let selected = null;
       let hover = null;
@@ -962,21 +930,15 @@
       let inspectorOpen = false;
 
       async function loadState() {
-        const fallback = initialState();
-        workspaceState = await WorkspaceStore.load({
-          fallbackBranches: fallback.branches,
-          duration: fallback.duration,
-          timelineLabel: fallback.timelineLabel
-        });
-        return normalizeState(WorkspaceStore.toBranchState(workspaceState));
+        graph = await WorkspaceStore.loadGraph();
+        return normalizeState(GraphProjections.branches(graph));
       }
 
       function normalizeState(source) {
         const rawBranches = Array.isArray(source?.branches) ? source.branches : Array.isArray(source?.projects) ? source.projects : [];
         const branches = rawBranches.map((branch, index) => {
-          const { kind: _legacyKind, ...branchData } = branch;
           return {
-            ...branchData,
+            ...branch,
             id: branch.id || uid("branch"),
             name: branch.name || `Гілка ${index + 1}`,
             result: branch.result || "Результат",
@@ -984,8 +946,7 @@
             end: branch.end == null || branch.end === "" ? null : Number(branch.end),
             parentId: branch.parentId || null,
             mergeTargetId: Object.prototype.hasOwnProperty.call(branch, "mergeTargetId") ? branch.mergeTargetId || null : branch.parentId || null,
-            lane: Number(branch.lane) || (index % 2 ? 1 : -1),
-            tasks: Array.isArray(branch.tasks) ? branch.tasks : []
+            lane: Number(branch.lane) || (index % 2 ? 1 : -1)
           };
         });
         const ids = new Set(branches.map(branch => branch.id));
@@ -1012,12 +973,12 @@
         ui.saveStatus.classList.add("saving");
         saveTimer = setTimeout(async () => {
           try {
-            workspaceState = WorkspaceStore.applyBranchState(workspaceState, state);
-            await WorkspaceStore.save(workspaceState);
+            graph = GraphProjections.applyBranches(graph, state);
+            graph = await WorkspaceStore.saveGraph(graph);
             ui.saveStatus.textContent = "Збережено";
           } catch (error) {
-            workspaceState = await WorkspaceStore.load();
-            state = normalizeState(WorkspaceStore.toBranchState(workspaceState));
+            graph = await WorkspaceStore.loadGraph();
+            state = normalizeState(GraphProjections.branches(graph));
             ui.saveStatus.textContent = "Не збережено";
             showToast(error.message || "Нелогічний зв’язок");
             refreshInspector();
@@ -1452,16 +1413,6 @@
         return previous;
       }
 
-      function taskPosition(project, task, layout, rendered = null) {
-        const time = project.start + (branchEnd(project) - project.start) * task.at;
-        const x = rendered
-          ? rendered.startPoint.x + (rendered.endPoint.x - rendered.startPoint.x) * task.at
-          : timeX(time);
-        const pathPoint = rendered ? pointOnBranchAtX(rendered, x) : null;
-        const lane = laneAtTime(layout, project.id, time);
-        return { x, y: pathPoint?.y ?? laneY(lane ?? (project.lane < 0 ? -1 : 1)), time };
-      }
-
       function drawBackground() {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, cssWidth, cssHeight);
@@ -1534,6 +1485,48 @@
         ctx.restore();
       }
 
+      function drawSequenceRelations(renderedBranches) {
+        const byId = new Map(renderedBranches.map(rendered => [rendered.project.id, rendered]));
+        const relations = graph?.relations?.filter(relation => relation.type === "sequence") || [];
+        relations.forEach(relation => {
+          const source = byId.get(relation.from);
+          const target = byId.get(relation.to);
+          if (!source || !target) return;
+          const sourceX = clamp(target.startRailX - 22, source.startRailX, Math.max(source.startRailX, source.endRailX));
+          const from = pointOnBranchAtX(source, sourceX) || source.endPoint;
+          const to = { x: target.startRailX, y: target.labelPoint.y };
+          const forward = to.x > from.x + 18;
+          const bend = forward ? Math.min(56, (to.x - from.x) * .45) : 34;
+          const lift = forward ? 0 : (from.y <= geometry.mainY ? -28 : 28);
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(from.x, from.y);
+          ctx.bezierCurveTo(
+            from.x + bend, from.y + lift,
+            to.x - bend, to.y + lift,
+            to.x, to.y
+          );
+          ctx.setLineDash([4, 5]);
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = "rgba(74, 74, 82, .54)";
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const angle = Math.atan2(to.y - (to.y + lift), to.x - (to.x - bend));
+          ctx.translate(to.x, to.y);
+          ctx.rotate(angle);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(-7, -3.5);
+          ctx.lineTo(-7, 3.5);
+          ctx.closePath();
+          ctx.fillStyle = "rgba(74, 74, 82, .72)";
+          ctx.fill();
+          ctx.restore();
+        });
+      }
+
       function drawBranchDetails(rendered, layout) {
         const project = rendered.project;
         const parent = parentBranch(project);
@@ -1590,36 +1583,6 @@
         geometry.hits.push({ type: "handle", projectId: project.id, kind: "start", x: rendered.startPoint.x, y: rendered.startPoint.y, radius: 18 });
         geometry.hits.push({ type: "handle", projectId: project.id, kind: "end", x: rendered.endPoint.x, y: rendered.endPoint.y, radius: 18 });
 
-        project.tasks.forEach((task, taskIndex) => {
-          const pos = taskPosition(project, task, layout, rendered);
-          const isSelected = selected?.type === "task" && selected.taskId === task.id;
-          const isHover = hover?.type === "task" && hover.taskId === task.id;
-          circle(pos.x, pos.y, isHover ? 8 : 6, project.color, isSelected);
-
-          const towardMain = pos.y < geometry.mainY ? 1 : -1;
-          const labelY = pos.y + towardMain * (24 + (taskIndex % 2) * 16);
-          ctx.save();
-          ctx.font = "550 10px Inter, system-ui, sans-serif";
-          const labelW = Math.min(110, Math.max(48, ctx.measureText(task.label).width + 12));
-          const labelH = 18;
-          const labelX = pos.x - labelW / 2;
-          ctx.fillStyle = "#6e6e73";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          const displayLabel = task.label.length > 16 ? `${task.label.slice(0, 15)}…` : task.label;
-          ctx.fillText(displayLabel, pos.x, labelY);
-          ctx.strokeStyle = `${project.color}55`;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(pos.x, pos.y + towardMain * 8);
-          ctx.lineTo(pos.x, labelY - towardMain * 9);
-          ctx.stroke();
-          ctx.restore();
-
-          geometry.hits.push({ type: "task", projectId: project.id, taskId: task.id, x: pos.x, y: pos.y, radius: 19, draggable: true });
-          geometry.hits.push({ type: "task", projectId: project.id, taskId: task.id, field: "label", rect: { x: labelX, y: labelY - labelH / 2, w: labelW, h: labelH } });
-        });
-
         if (hover?.type === "branch" && hover.projectId === project.id) {
           drawAddControl(clamp(hover.hoverX, hover.x1 + 8, hover.x2 - 8), hover.y, project.color);
         }
@@ -1642,6 +1605,7 @@
         const ordered = [...state.projects].sort((a, b) => branchDepth(a) - branchDepth(b) || Math.abs(a.lane) - Math.abs(b.lane));
         const renderedBranches = ordered.map(project => buildBranchGeometry(project, laneLayout)).filter(Boolean);
         renderedBranches.forEach(strokeBranch);
+        drawSequenceRelations(renderedBranches);
         renderedBranches.forEach(rendered => drawBranchDetails(rendered, laneLayout));
         if (hover?.type === "main-add") drawAddControl(hover.x, geometry.mainY, "#0071e3");
         positionCanvasToolbar();
@@ -1776,11 +1740,6 @@
         return nearest ? nearest.id : undefined;
       }
 
-      function taskBySelection(sel) {
-        const project = projectById(sel?.projectId);
-        return { project, task: project?.tasks.find(t => t.id === sel?.taskId) };
-      }
-
       function select(item) {
         selected = item ? { ...item } : null;
         if (!selected) inspectorOpen = false;
@@ -1793,11 +1752,6 @@
         if (selected.type === "project" || selected.type === "handle") {
           const labelHit = geometry.hits.find(hit => hit.type === "project" && hit.projectId === selected.projectId && hit.field === "name");
           if (labelHit?.rect) return { x: labelHit.rect.x + labelHit.rect.w / 2, y: labelHit.rect.y, height: labelHit.rect.h };
-        }
-        if (selected.type === "task") {
-          const nodeHit = geometry.hits.find(hit => hit.type === "task" && hit.taskId === selected.taskId && hit.draggable);
-          const labelHit = geometry.hits.find(hit => hit.type === "task" && hit.taskId === selected.taskId && hit.field === "label");
-          if (nodeHit) return { x: nodeHit.x, y: Math.min(nodeHit.y - 18, labelHit?.rect?.y ?? nodeHit.y - 18) };
         }
         return null;
       }
@@ -1813,8 +1767,6 @@
           return;
         }
         ui.canvasToolbar.hidden = false;
-        ui.canvasAddBranch.hidden = selected.type === "task";
-        ui.canvasAddTask.hidden = selected.type === "task";
         const toolbarWidth = ui.canvasToolbar.offsetWidth || 148;
         const toolbarHeight = ui.canvasToolbar.offsetHeight || 42;
         const placeBelow = anchor.y - toolbarHeight - 12 < 10;
@@ -1839,10 +1791,6 @@
           return isOpenBranch(project)
             ? "Відкрита гілка · перетягніть на main або іншу гілку, щоб завершити"
             : "Злиття · перетягніть на main або іншу гілку";
-        }
-        if (hit.type === "task") {
-          const { task } = taskBySelection(hit);
-          return task ? `${task.label} · перетягніть по гілці` : "Перетягніть по гілці";
         }
         if (hit.type === "project") return hit.field === "result" ? "Подвійний клік — змінити результат" : "Подвійний клік — перейменувати";
         return "";
@@ -1876,12 +1824,6 @@
           if (!hit) return null;
           return { type: "project", projectId: project.id, field, value: project[field], anchor: hit.rect };
         }
-        if (target.type === "task") {
-          const { task } = taskBySelection(target);
-          const hit = geometry.hits.find(item => item.type === "task" && item.taskId === target.taskId && item.field === "label");
-          if (!task || !hit) return null;
-          return { type: "task", projectId: target.projectId, taskId: task.id, field: "label", value: task.label, anchor: hit.rect };
-        }
         return null;
       }
 
@@ -1892,10 +1834,6 @@
         if (inlineTarget.type === "project") {
           const project = projectById(inlineTarget.projectId);
           if (project) project[inlineTarget.field] = safe || (inlineTarget.field === "result" ? "Результат" : "Без назви");
-        }
-        if (inlineTarget.type === "task") {
-          const { task } = taskBySelection(inlineTarget);
-          if (task) task.label = safe || "Екшен";
         }
         scheduleSave();
         refreshInspector();
@@ -1927,10 +1865,6 @@
             const project = projectById(target.projectId);
             if (project) project[target.field] = target.original;
           }
-          if (target.type === "task") {
-            const { task } = taskBySelection(target);
-            if (task) task.label = target.original;
-          }
         }
         inlineTarget = null;
         ui.inlineEditor.hidden = true;
@@ -1942,9 +1876,8 @@
       function refreshInspector() {
         ui.workspace.classList.toggle("has-inspector", Boolean(selected) && inspectorOpen);
         ui.projectForm.classList.toggle("active", selected?.type === "project" || selected?.type === "handle");
-        ui.taskForm.classList.toggle("active", selected?.type === "task");
         ui.remove.disabled = !selected;
-        ui.addTask.disabled = !selected?.projectId;
+        ui.addNext.disabled = !selected?.projectId;
 
         if (selected?.type === "project" || selected?.type === "handle") {
           const project = projectById(selected.projectId);
@@ -1962,15 +1895,6 @@
           ui.projectEnd.value = isOpenBranch(project) ? "" : project.end;
           ui.projectRangeStart.textContent = `від ${formatTime(source.min)}`;
           ui.projectRangeEnd.textContent = isOpenBranch(project) ? "без дати = відкрита" : `до ${formatTime(target.max)}`;
-        }
-
-        if (selected?.type === "task") {
-          const { project, task } = taskBySelection(selected);
-          if (!project || !task) return select(null);
-          ui.taskName.value = task.label;
-          ui.taskPosition.value = Math.round(task.at * 100);
-          ui.taskChip.style.background = project.color;
-          ui.taskProjectLabel.textContent = `Екшен · ${project.name}`;
         }
 
         ui.timelineLabel.value = state.timelineLabel;
@@ -2012,7 +1936,7 @@
         }
 
         select(hit);
-        if ((hit.type === "task" && hit.draggable) || hit.type === "handle") {
+        if (hit.type === "handle") {
           canvas.setPointerCapture(event.pointerId);
           const project = projectById(hit.projectId);
           drag = { ...hit, pointerId: event.pointerId, openEnd: hit.kind === "end" && isOpenBranch(project) };
@@ -2026,11 +1950,7 @@
           ui.canvasTooltip.hidden = true;
           const project = projectById(drag.projectId);
           if (!project) return;
-          if (drag.type === "task") {
-            const task = project.tasks.find(t => t.id === drag.taskId);
-            task.at = clamp((xTime(point.x) - project.start) / Math.max(.001, branchEnd(project) - project.start), .08, .88);
-            ui.taskPosition.value = Math.round(task.at * 100);
-          } else if (drag.kind === "start") {
+          if (drag.kind === "start") {
             const { source, span } = connectionLimits(project);
             project.start = Math.round(clamp(xTime(point.x), source.min, Math.min(source.max, branchEnd(project) - span)) * 2) / 2;
             ui.projectStart.value = project.start;
@@ -2059,8 +1979,8 @@
         else hover = nextHit;
 
         if (hover?.type === "branch" || hover?.type === "main-add") canvas.style.cursor = "copy";
-        else if ((hover?.type === "task" && hover.draggable) || hover?.type === "handle") canvas.style.cursor = "grab";
-        else if (hover?.field || hover?.type === "project" || hover?.type === "task" || hover?.type === "main-label") canvas.style.cursor = "pointer";
+        else if (hover?.type === "handle") canvas.style.cursor = "grab";
+        else if (hover?.field || hover?.type === "project" || hover?.type === "main-label") canvas.style.cursor = "pointer";
         else canvas.style.cursor = "default";
         positionCanvasTooltip(point, hover);
         draw();
@@ -2118,7 +2038,7 @@
           id: uid("branch"), name: "Нова гілка", result: "Результат",
           parentId: parent?.id || null, mergeTargetId: parent?.id || null,
           color, lane: -1,
-          start, end: null, tasks: []
+          start, end: null
         };
         project.lane = chooseLane(project.start, branchEnd(project), project.parentId);
         return project;
@@ -2173,38 +2093,45 @@
         addProjectAt(timeX(at), parent.id);
       }
 
-      function addTask(projectId = selected?.projectId, pointerX = null) {
-        const project = projectById(projectId);
-        if (!project) return;
-        let at = .5;
-        if (pointerX != null) {
-          at = clamp((xTime(pointerX) - project.start) / Math.max(.001, branchEnd(project) - project.start), .08, .88);
-        } else if (project.tasks.length) {
-          at = clamp(Math.max(...project.tasks.map(t => t.at)) + .14, .08, .88);
+      async function addNextAction(actionId = selected?.projectId) {
+        const current = projectById(actionId);
+        if (!current) return;
+        const next = nextProjectDefaults(current.parentId || null);
+        next.name = "Наступний екшен";
+        next.result = "Результат";
+        next.start = clamp(roundHalf(current.start + 1.5), 0, Math.max(0, state.duration - .5));
+        next.end = null;
+        next.lane = chooseLane(next.start, branchEnd(next), next.parentId);
+        state.projects.push(next);
+        try {
+          graph = GraphProjections.applyBranches(graph, state);
+          ActionGraph.addRelation(graph, {
+            type: "sequence",
+            from: current.id,
+            to: next.id,
+            order: graph.relations.filter(relation => relation.type === "sequence").length
+          });
+          graph = await WorkspaceStore.saveGraph(graph);
+          state = normalizeState(GraphProjections.branches(graph));
+          select({ type: "project", projectId: next.id });
+          showToast("Наступний екшен додано");
+          requestAnimationFrame(() => startInlineEdit({ type: "project", projectId: next.id, field: "name" }));
+        } catch (error) {
+          graph = await WorkspaceStore.loadGraph();
+          state = normalizeState(GraphProjections.branches(graph));
+          select({ type: "project", projectId: current.id });
+          showToast(error.message || "Нелогічний зв’язок");
         }
-        const task = { id: uid("action"), label: "Новий екшен", at };
-        project.tasks.push(task);
-        project.tasks.sort((a, b) => a.at - b.at);
-        select({ type: "task", projectId: project.id, taskId: task.id });
-        commitChange();
-        showToast("Екшен додано");
-        requestAnimationFrame(() => startInlineEdit({ type: "task", projectId: project.id, taskId: task.id, field: "label" }));
       }
 
       function removeSelected() {
         if (!selected) return;
-        if (selected.type === "task") {
-          const project = projectById(selected.projectId);
-          if (project) project.tasks = project.tasks.filter(t => t.id !== selected.taskId);
-          showToast("Екшен видалено");
-        } else {
-          const removed = descendantIds(selected.projectId, true);
-          state.projects = state.projects.filter(branch => !removed.has(branch.id));
-          state.projects.forEach(branch => {
-            if (removed.has(branch.mergeTargetId)) branch.mergeTargetId = null;
-          });
-          showToast(removed.size > 1 ? "Гілку та її підгілки видалено" : "Гілку видалено");
-        }
+        const removed = descendantIds(selected.projectId, true);
+        state.projects = state.projects.filter(branch => !removed.has(branch.id));
+        state.projects.forEach(branch => {
+          if (removed.has(branch.mergeTargetId)) branch.mergeTargetId = null;
+        });
+        showToast(removed.size > 1 ? "Екшен та його декомпозицію видалено" : "Екшен видалено");
         select(null);
         commitChange();
       }
@@ -2217,7 +2144,7 @@
       }
 
       ui.addProject.addEventListener("click", addProject);
-      ui.addTask.addEventListener("click", () => addTask());
+      ui.addNext.addEventListener("click", () => addNextAction());
       ui.remove.addEventListener("click", removeSelected);
       ui.closeInspector.addEventListener("click", () => {
         inspectorOpen = false;
@@ -2225,7 +2152,7 @@
         draw();
       });
       ui.canvasAddBranch.addEventListener("click", () => addChildBranch());
-      ui.canvasAddTask.addEventListener("click", () => addTask());
+      ui.canvasAddNext.addEventListener("click", () => addNextAction());
       ui.canvasDetails.addEventListener("click", () => {
         inspectorOpen = true;
         refreshInspector();
@@ -2344,16 +2271,6 @@
         commitChange();
       });
 
-      bindTextInput(ui.taskName, value => {
-        const { task } = taskBySelection(selected);
-        if (task) task.label = value || "Екшен";
-      });
-
-      ui.taskPosition.addEventListener("input", () => {
-        const { task } = taskBySelection(selected);
-        if (task) { task.at = Number(ui.taskPosition.value) / 100; commitChange(); }
-      });
-
       bindTextInput(ui.timelineLabel, value => {
         state.timelineLabel = value || "Мій час — main";
         if (selected && (selected.type === "project" || selected.type === "handle")) refreshInspector();
@@ -2393,12 +2310,12 @@
         }
         if (!isEditingField && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "t" && selected?.projectId) {
           event.preventDefault();
-          addTask();
+          addNextAction();
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
           event.preventDefault();
-          workspaceState = WorkspaceStore.applyBranchState(workspaceState, state);
-          WorkspaceStore.save(workspaceState);
+          graph = GraphProjections.applyBranches(graph, state);
+          WorkspaceStore.saveGraph(graph);
           showToast("План збережено");
         }
       });
