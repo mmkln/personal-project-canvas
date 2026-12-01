@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Потоки — карта декомпозиції</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #20201e;
+      --muted: #7c7b76;
+      --paper: #f7f6f0;
+      --line: rgba(32, 32, 30, .11);
+      --glass: rgba(255, 255, 252, .88);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      color: var(--ink);
+      background: var(--paper);
+      font: 500 14px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input { font: inherit; }
+    button { border: 0; cursor: pointer; }
+    [hidden] { display: none !important; }
+
+    .app {
+      display: grid;
+      grid-template-rows: 44px minmax(0, 1fr);
+      width: 100%;
+      height: 100%;
+    }
+
+    .topbar {
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 5px 8px;
+      border-bottom: 1px solid rgba(32, 32, 30, .08);
+      background: rgba(255, 255, 252, .88);
+      backdrop-filter: blur(24px) saturate(180%);
+    }
+
+    .view-switch,
+    .map-switch {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: rgba(118, 118, 128, .10);
+    }
+
+    .view-switch { overflow-x: auto; scrollbar-width: none; }
+    .view-switch::-webkit-scrollbar { display: none; }
+
+    .view-tab,
+    .map-button {
+      min-height: 27px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      color: #6e6e73;
+      background: transparent;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .view-tab.active,
+    .map-button[aria-pressed="true"] {
+      color: var(--ink);
+      background: rgba(255, 255, 255, .98);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, .09);
+    }
+
+    .stage {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background:
+        linear-gradient(rgba(32,32,30,.018) 1px, transparent 1px),
+        radial-gradient(circle at 50% 30%, rgba(255,255,255,.82), transparent 58%),
+        var(--paper);
+      background-size: 100% 72px, auto, auto;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: 0;
+      cursor: default;
+      touch-action: none;
+    }
+
+    .axis-note {
+      position: absolute;
+      z-index: 4;
+      color: rgba(32,32,30,.48);
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: .02em;
+      pointer-events: none;
+    }
+
+    .axis-note.sequence {
+      left: 12px;
+      top: 50%;
+      writing-mode: vertical-rl;
+      text-orientation: mixed;
+      transform: translateY(-50%);
+    }
+
+    .axis-note.decomposition {
+      left: 50%;
+      top: 10px;
+      transform: translateX(-50%);
+    }
+
+    .legend {
+      position: absolute;
+      right: 12px;
+      bottom: 10px;
+      z-index: 4;
+      display: flex;
+      gap: 12px;
+      color: rgba(32,32,30,.52);
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .legend i { width: 16px; height: 7px; border: 1px solid rgba(32,32,30,.16); border-radius: 2px; background: rgba(110,92,230,.22); }
+    .legend span:last-child i { background: rgba(110,92,230,.78); }
+
+    .inspector {
+      position: absolute;
+      z-index: 10;
+      top: 14px;
+      right: 14px;
+      width: min(292px, calc(100vw - 28px));
+      padding: 13px;
+      border: 1px solid rgba(32,32,30,.10);
+      border-radius: 14px;
+      background: var(--glass);
+      box-shadow: 0 18px 54px rgba(42, 40, 32, .12);
+      backdrop-filter: blur(26px) saturate(170%);
+    }
+
+    .inspector-head {
+      display: grid;
+      grid-template-columns: 10px minmax(0, 1fr) 26px;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .inspector-dot { width: 10px; height: 10px; border-radius: 3px; }
+    .inspector h2 {
+      overflow: hidden;
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: -.025em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .close {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      color: #6e6e73;
+      background: rgba(118,118,128,.12);
+    }
+
+    .status-line {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 9px 1px 11px;
+      color: #8e8e93;
+      font-size: 12px;
+    }
+
+    .status-line strong { color: #48484a; font-weight: 650; }
+
+    .control {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 5px 10px;
+      align-items: center;
+      margin-top: 10px;
+    }
+
+    .control label { color: #6e6e73; font-size: 12px; }
+    .control output { color: #48484a; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .control input { grid-column: 1 / -1; width: 100%; accent-color: var(--control-color, #6e5ce6); }
+    .control input:disabled { opacity: .38; }
+
+    .next {
+      overflow: hidden;
+      margin: 11px 0 0;
+      color: #6e6e73;
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .empty {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      max-width: 280px;
+      transform: translate(-50%, -50%);
+      color: #86868b;
+      text-align: center;
+    }
+
+    @media (max-width: 760px) {
+      .view-tab, .map-button { padding-inline: 7px; }
+      .axis-note, .legend { display: none; }
+      .inspector { top: auto; bottom: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <nav class="view-switch" aria-label="Режим відображення">
+        <a class="view-tab" href="index.html">Гілки</a>
+        <a class="view-tab" href="goalscape.html">Лобі</a>
+        <a class="view-tab" href="space.html">3D</a>
+        <a class="view-tab" href="ultra.html">Ультра</a>
+        <a class="view-tab active" href="flows.html" aria-current="page">Потоки</a>
+      </nav>
+
+      <div class="map-switch" aria-label="Відображення потоків">
+        <button class="map-button" type="button" data-mode="structure" aria-pressed="true">Структура</button>
+        <button class="map-button" type="button" data-mode="progress" aria-pressed="false">Прогрес</button>
+      </div>
+    </header>
+
+    <section class="stage" id="stage">
+      <canvas id="flowCanvas" tabindex="0" aria-label="Потокова карта декомпозиції"></canvas>
+      <div class="axis-note sequence">послідовність ↓</div>
+      <div class="axis-note decomposition">← декомпозиція →</div>
+      <div class="legend" aria-hidden="true">
+        <span><i></i> структура</span>
+        <span><i></i> прогрес</span>
+      </div>
+
+      <aside class="inspector" id="inspector" hidden>
+        <div class="inspector-head">
+          <span class="inspector-dot" id="inspectorDot"></span>
+          <h2 id="inspectorName"></h2>
+          <button class="close" id="inspectorClose" type="button" aria-label="Закрити">×</button>
+        </div>
+        <div class="status-line">
+          <span id="inspectorPath">Мій простір</span>
+          <strong id="inspectorState">відкрита</strong>
+        </div>
+        <div class="control">
+          <label for="importanceRange">Важливість</label>
+          <output id="importanceValue">0%</output>
+          <input id="importanceRange" type="range" min="1" max="95" step="1" />
+        </div>
+        <div class="control">
+          <label for="progressRange">Прогрес</label>
+          <output id="progressValue">0%</output>
+          <input id="progressRange" type="range" min="0" max="100" step="1" />
+        </div>
+        <p class="next" id="inspectorNext"></p>
+      </aside>
+
+      <div class="empty" id="empty" hidden>Додайте сутності в Лобі — вони з’являться тут як потоки.</div>
+    </section>
+  </main>
+
+  <script src="workspace-store.js"></script>
+  <script>
+    (async () => {
+      "use strict";
+
+      const canvas = document.getElementById("flowCanvas");
+      const ctx = canvas.getContext("2d");
+      const stage = document.getElementById("stage");
+      const inspector = document.getElementById("inspector");
+      const empty = document.getElementById("empty");
+      const modeButtons = [...document.querySelectorAll(".map-button")];
+
+      let workspace = await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій простір" });
+      let branchState = WorkspaceStore.toBranchState(workspace);
+      let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+      let layout = [];
+      let hits = [];
+      let nodeById = new Map();
+      let parentById = new Map();
+      let selectedId = null;
+      let hoveredId = null;
+      let mode = "structure";
+      let cssWidth = 1;
+      let cssHeight = 1;
+      let dpr = 1;
+      let saveTimer = null;
+
+      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+      function lerp(a, b, t) { return a + (b - a) * t; }
+      function smooth(t) { return t * t * (3 - 2 * t); }
+
+      function rgb(hex) {
+        const safe = /^#[0-9a-f]{6}$/i.test(hex || "") ? hex.slice(1) : "6e5ce6";
+        return {
+          r: parseInt(safe.slice(0, 2), 16),
+          g: parseInt(safe.slice(2, 4), 16),
+          b: parseInt(safe.slice(4, 6), 16)
+        };
+      }
+
+      function rgba(hex, alpha) {
+        const color = rgb(hex);
+        return `rgba(${color.r},${color.g},${color.b},${alpha})`;
+      }
+
+      function walk(node, callback, parent = null, depth = 0, globalWeight = 1) {
+        callback(node, parent, depth, globalWeight);
+        node.children.forEach(child => {
+          const share = Math.max(.001, Number(child.weight) || 1) / 100;
+          walk(child, callback, node, depth + 1, globalWeight * share);
+        });
+      }
+
+      function treeDepth(node) {
+        return node.children.length ? 1 + Math.max(...node.children.map(treeDepth)) : 0;
+      }
+
+      function nodeProgress(node) {
+        if (!node.children.length) return clamp(Number(node.progress) || 0, 0, 100);
+        const total = node.children.reduce((sum, child) => sum + Math.max(.001, child.weight), 0) || 1;
+        return node.children.reduce((sum, child) => sum + nodeProgress(child) * Math.max(.001, child.weight), 0) / total;
+      }
+
+      function rebuildLayout() {
+        layout = [];
+        nodeById = new Map();
+        parentById = new Map();
+        const globalWeightById = new Map();
+        const intervalById = new Map();
+        const itemById = new Map();
+        const leaves = [];
+        const maxDepth = Math.max(1, treeDepth(workspace.root));
+
+        walk(workspace.root, (node, parent, depth, globalWeight) => {
+          nodeById.set(node.id, node);
+          globalWeightById.set(node.id, globalWeight);
+          if (parent) parentById.set(node.id, parent);
+          if (node.id !== workspace.root.id && !node.children.length) leaves.push(node);
+        });
+
+        const leftMargin = clamp(cssWidth * .07, 54, 100);
+        const rightMargin = clamp(cssWidth * .035, 30, 58);
+        const top = 58;
+        const bottom = Math.max(top + 180, cssHeight - 48);
+        const gap = clamp(cssWidth * .008, 5, 11);
+        const totalGap = Math.max(0, leaves.length - 1) * gap;
+        const available = Math.max(220, cssWidth - leftMargin - rightMargin - totalGap);
+        const totalMass = leaves.reduce((sum, leaf) => sum + globalWeightById.get(leaf.id), 0) || 1;
+        let cursor = leftMargin;
+
+        leaves.forEach((leaf, index) => {
+          const width = available * globalWeightById.get(leaf.id) / totalMass;
+          const right = index === leaves.length - 1 ? cssWidth - rightMargin : cursor + width;
+          intervalById.set(leaf.id, { left: cursor, right });
+          cursor = right + gap;
+        });
+
+        function resolveInterval(node) {
+          const existing = intervalById.get(node.id);
+          if (existing) return existing;
+          const children = node.children.map(resolveInterval);
+          const interval = {
+            left: Math.min(...children.map(value => value.left)),
+            right: Math.max(...children.map(value => value.right))
+          };
+          intervalById.set(node.id, interval);
+          return interval;
+        }
+
+        workspace.root.children.forEach(resolveInterval);
+
+        const plotHeight = bottom - top;
+        const rootWidth = Math.min(320, Math.max(130, (cssWidth - leftMargin - rightMargin) * .28));
+        const rootCenter = cssWidth * .5;
+        const rootSource = { left: rootCenter - rootWidth / 2, right: rootCenter + rootWidth / 2 };
+
+        function stageY(depth) {
+          const fraction = .18 + depth * (.58 / Math.max(2, maxDepth));
+          return top + plotHeight * fraction;
+        }
+
+        function place(parent, parentItem = null, depth = 1) {
+          const children = parent.children || [];
+          const sourceContainer = parentItem
+            ? parentItem.target
+            : rootSource;
+          const total = children.reduce((sum, child) => sum + Math.max(.001, child.weight), 0) || 1;
+          let sourceCursor = sourceContainer.left;
+
+          children.forEach((node, index) => {
+            const sourceRight = index === children.length - 1
+              ? sourceContainer.right
+              : sourceCursor + (sourceContainer.right - sourceContainer.left) * Math.max(.001, node.weight) / total;
+            const target = intervalById.get(node.id);
+            const branch = branchById.get(node.id);
+            const completed = !node.children.length && branch?.end != null;
+            const startY = parentItem ? parentItem.endY : top;
+            const endY = node.children.length
+              ? Math.max(startY + 68, stageY(depth))
+              : completed
+                ? bottom - plotHeight * .11
+                : bottom;
+            const item = {
+              node,
+              parentItem,
+              depth,
+              source: { left: sourceCursor, right: sourceRight },
+              target,
+              startY,
+              endY,
+              completed,
+              phase: ((index + 1) * 1.47 + depth * .62) % (Math.PI * 2)
+            };
+
+            layout.push(item);
+            itemById.set(node.id, item);
+            place(node, item, depth + 1);
+            sourceCursor = sourceRight;
+          });
+        }
+
+        place(workspace.root);
+        empty.hidden = layout.length > 0;
+      }
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        cssWidth = Math.max(1, rect.width);
+        cssHeight = Math.max(1, rect.height);
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+        canvas.width = Math.round(cssWidth * dpr);
+        canvas.height = Math.round(cssHeight * dpr);
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        rebuildLayout();
+        draw();
+      }
+
+      function relatedIds(id) {
+        if (!id) return null;
+        const ids = new Set([id]);
+        let parent = parentById.get(id);
+        while (parent && parent.id !== workspace.root.id) {
+          ids.add(parent.id);
+          parent = parentById.get(parent.id);
+        }
+        const selected = nodeById.get(id);
+        if (selected) walk(selected, node => ids.add(node.id));
+        return ids;
+      }
+
+      function sectionAt(item, t) {
+        const morph = smooth(clamp(t / .72, 0, 1));
+        const wave = Math.sin(Math.PI * t) * Math.sin(item.phase) * Math.min(12, (item.target.right - item.target.left) * .06);
+        return {
+          left: lerp(item.source.left, item.target.left, morph) + wave,
+          right: lerp(item.source.right, item.target.right, morph) + wave,
+          y: lerp(item.startY, item.endY, t)
+        };
+      }
+
+      function bandPath(item, fraction = 1) {
+        const steps = 24;
+        const left = [];
+        const right = [];
+        for (let i = 0; i <= steps; i++) {
+          const section = sectionAt(item, i / steps);
+          left.push({ x: section.left, y: section.y });
+          right.push({ x: lerp(section.left, section.right, fraction), y: section.y });
+        }
+        const path = new Path2D();
+        path.moveTo(left[0].x, left[0].y);
+        left.slice(1).forEach(point => path.lineTo(point.x, point.y));
+        [...right].reverse().forEach(point => path.lineTo(point.x, point.y));
+        path.closePath();
+        return path;
+      }
+
+      function drawGrid() {
+        const lines = 9;
+        const top = 58;
+        const bottom = Math.max(top + 180, cssHeight - 48);
+        ctx.save();
+        ctx.strokeStyle = "rgba(32,32,30,.12)";
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= lines; i++) {
+          const y = lerp(top, bottom, i / lines);
+          ctx.beginPath();
+          ctx.moveTo(38, y + .5);
+          ctx.lineTo(cssWidth - 22, y + .5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawBoundary(item, related) {
+        const focused = !related || related.has(item.node.id);
+        const selected = item.node.id === selectedId;
+        const hovered = item.node.id === hoveredId;
+        const progress = nodeProgress(item.node) / 100;
+        const path = bandPath(item);
+        const progressPath = bandPath(item, progress);
+        const mainAlpha = focused ? (mode === "progress" ? .30 : .72) : .10;
+        const progressAlpha = focused ? (mode === "progress" ? .92 : .80) : .13;
+
+        ctx.save();
+        if (selected || hovered) {
+          ctx.shadowColor = rgba(item.node.color, .24);
+          ctx.shadowBlur = 16;
+        }
+        ctx.fillStyle = rgba(item.node.color, mainAlpha * (item.completed ? .68 : 1));
+        ctx.fill(path);
+        ctx.shadowBlur = 0;
+        if (progress > .005) {
+          ctx.fillStyle = rgba(item.node.color, progressAlpha * (item.completed ? .68 : 1));
+          ctx.fill(progressPath);
+        }
+        ctx.strokeStyle = selected
+          ? rgba(item.node.color, .96)
+          : focused
+            ? "rgba(32,32,30,.50)"
+            : "rgba(32,32,30,.11)";
+        ctx.lineWidth = selected ? 2.2 : 1.05;
+        ctx.stroke(path);
+        ctx.restore();
+
+        hits.push({ id: item.node.id, path });
+      }
+
+      function labelText(item) {
+        const name = item.node.name;
+        return name.length > 26 ? `${name.slice(0, 25)}…` : name;
+      }
+
+      function drawLabels(related) {
+        const placed = [];
+        [...layout].sort((a, b) => a.depth - b.depth).forEach(item => {
+          const focused = !related || related.has(item.node.id);
+          if (!focused && selectedId) return;
+          const section = sectionAt(item, item.node.children.length ? .62 : .72);
+          const width = section.right - section.left;
+          const text = labelText(item);
+          const size = item.depth === 1 ? 14 : 12;
+          ctx.font = `${item.depth === 1 ? 750 : 650} ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          const textWidth = ctx.measureText(text).width;
+          if (width < Math.min(68, textWidth * .72) && item.node.id !== selectedId && item.node.id !== hoveredId) return;
+          const box = { x: (section.left + section.right) / 2 - textWidth / 2, y: section.y - size / 2, width: textWidth, height: size + 2 };
+          if (placed.some(other => box.x < other.x + other.width + 8 && box.x + box.width + 8 > other.x && box.y < other.y + other.height + 5 && box.y + box.height + 5 > other.y)) return;
+          placed.push(box);
+
+          ctx.save();
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = "rgba(247,246,240,.86)";
+          ctx.lineWidth = 4;
+          ctx.strokeText(text, (section.left + section.right) / 2, section.y);
+          ctx.fillStyle = item.node.id === selectedId || item.node.id === hoveredId ? item.node.color : "rgba(26,26,24,.88)";
+          ctx.fillText(text, (section.left + section.right) / 2, section.y);
+          ctx.restore();
+        });
+      }
+
+      function drawEnds() {
+        const top = 58;
+        const bottom = Math.max(top + 180, cssHeight - 48);
+        ctx.save();
+        ctx.font = "700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillStyle = "rgba(32,32,30,.48)";
+        ctx.fillText("ПОЧАТОК", 42, top - 12);
+        ctx.fillStyle = "rgba(32,32,30,.78)";
+        ctx.fillText("ЗАРАЗ", 42, bottom + 22);
+        ctx.restore();
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, cssWidth, cssHeight);
+        if (!layout.length) return;
+        hits = [];
+        const related = relatedIds(selectedId || hoveredId);
+        [...layout].sort((a, b) => a.depth - b.depth).forEach(item => drawBoundary(item, related));
+        drawGrid();
+        drawLabels(related);
+        drawEnds();
+      }
+
+      function hitAt(x, y) {
+        for (let i = hits.length - 1; i >= 0; i--) {
+          if (ctx.isPointInPath(hits[i].path, x, y)) return hits[i].id;
+        }
+        return null;
+      }
+
+      function pathFor(node) {
+        const names = [];
+        let current = node;
+        while (current && current.id !== workspace.root.id) {
+          names.unshift(current.name);
+          current = parentById.get(current.id);
+        }
+        names.unshift(workspace.root.name);
+        return names.length > 2 ? `${names[0]} · ${names[names.length - 2]}` : names[0];
+      }
+
+      function updateInspector() {
+        const node = nodeById.get(selectedId);
+        inspector.hidden = !node;
+        if (!node) return;
+        const parent = parentById.get(node.id);
+        const branch = branchById.get(node.id);
+        const progress = Math.round(nodeProgress(node));
+        document.getElementById("inspectorDot").style.background = node.color;
+        document.getElementById("inspectorName").textContent = node.name;
+        document.getElementById("inspectorPath").textContent = pathFor(node);
+        document.getElementById("inspectorState").textContent = branch?.end == null ? "відкрита" : "завершена";
+        document.getElementById("inspectorNext").textContent = node.next ? `Далі: ${node.next}` : "";
+        document.getElementById("inspectorNext").hidden = !node.next;
+
+        const importance = Math.round(node.weight || 0);
+        const importanceRange = document.getElementById("importanceRange");
+        importanceRange.value = importance;
+        importanceRange.disabled = !parent || parent.children.length < 2;
+        importanceRange.style.setProperty("--control-color", node.color);
+        document.getElementById("importanceValue").value = `${importance}%`;
+
+        const progressRange = document.getElementById("progressRange");
+        progressRange.value = progress;
+        progressRange.disabled = node.children.length > 0;
+        progressRange.style.setProperty("--control-color", node.color);
+        document.getElementById("progressValue").value = `${progress}%`;
+      }
+
+      function scheduleSave() {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(async () => {
+          workspace = await WorkspaceStore.save(workspace);
+          branchState = WorkspaceStore.toBranchState(workspace);
+          branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+        }, 160);
+      }
+
+      function setImportance(node, nextValue) {
+        const parent = parentById.get(node.id);
+        if (!parent || parent.children.length < 2) return;
+        const siblings = parent.children.filter(child => child.id !== node.id);
+        const value = clamp(nextValue, 1, 95);
+        const remaining = 100 - value;
+        const total = siblings.reduce((sum, sibling) => sum + Math.max(.001, sibling.weight), 0) || siblings.length;
+        node.weight = value;
+        siblings.forEach(sibling => { sibling.weight = Math.max(.001, sibling.weight) / total * remaining; });
+        rebuildLayout();
+        scheduleSave();
+        draw();
+      }
+
+      modeButtons.forEach(button => button.addEventListener("click", () => {
+        mode = button.dataset.mode;
+        modeButtons.forEach(other => other.setAttribute("aria-pressed", String(other === button)));
+        draw();
+      }));
+
+      document.getElementById("inspectorClose").addEventListener("click", () => {
+        selectedId = null;
+        updateInspector();
+        draw();
+      });
+
+      document.getElementById("importanceRange").addEventListener("input", event => {
+        const node = nodeById.get(selectedId);
+        if (!node) return;
+        document.getElementById("importanceValue").value = `${Math.round(event.target.value)}%`;
+        setImportance(node, Number(event.target.value));
+      });
+
+      document.getElementById("progressRange").addEventListener("input", event => {
+        const node = nodeById.get(selectedId);
+        if (!node || node.children.length) return;
+        node.progress = clamp(Number(event.target.value), 0, 100);
+        document.getElementById("progressValue").value = `${Math.round(node.progress)}%`;
+        scheduleSave();
+        draw();
+      });
+
+      canvas.addEventListener("pointermove", event => {
+        const rect = canvas.getBoundingClientRect();
+        const id = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+        if (id !== hoveredId) {
+          hoveredId = id;
+          draw();
+        }
+        canvas.style.cursor = hoveredId ? "pointer" : "default";
+      });
+
+      canvas.addEventListener("pointerleave", () => {
+        hoveredId = null;
+        draw();
+      });
+
+      canvas.addEventListener("click", event => {
+        const rect = canvas.getBoundingClientRect();
+        selectedId = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+        updateInspector();
+        draw();
+      });
+
+      canvas.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+          selectedId = null;
+          updateInspector();
+          draw();
+        }
+      });
+
+      new ResizeObserver(resize).observe(stage);
+      resize();
+    })();
+  </script>
+</body>
+</html>
