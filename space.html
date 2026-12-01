@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Простір — 3D карта напрямків</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1d1d1f;
+      --muted: #86868b;
+      --line: #e8e8eb;
+      --soft: #f5f5f7;
+      --accent: #0071e3;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      color: var(--ink);
+      background: #fff;
+      font: 500 14px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button { border: 0; font: inherit; cursor: pointer; }
+    [hidden] { display: none !important; }
+
+    .app {
+      display: grid;
+      grid-template-rows: 43px minmax(0, 1fr);
+      height: 100%;
+    }
+
+    .topbar {
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 8px;
+      border-bottom: 1px solid #eeeeef;
+      background: rgba(255,255,255,.9);
+      backdrop-filter: blur(22px) saturate(180%);
+    }
+
+    .view-switch,
+    .camera-switch {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: #f1f1f3;
+    }
+
+    .view-tab,
+    .camera-button {
+      min-height: 26px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      color: #6e6e73;
+      background: transparent;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .view-tab.active,
+    .camera-button[aria-pressed="true"] {
+      color: #1d1d1f;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    }
+
+    .stage {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 34% 50%, rgba(0,113,227,.035), transparent 36%),
+        linear-gradient(180deg, #fff, #fbfbfd);
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: 0;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    canvas.dragging { cursor: grabbing; }
+
+    .hint {
+      position: absolute;
+      left: 14px;
+      bottom: 12px;
+      padding: 6px 9px;
+      border: 1px solid rgba(0,0,0,.06);
+      border-radius: 8px;
+      color: #86868b;
+      background: rgba(255,255,255,.82);
+      box-shadow: 0 4px 18px rgba(0,0,0,.04);
+      backdrop-filter: blur(14px);
+      font-size: 12px;
+      pointer-events: none;
+    }
+
+    .axis-label {
+      position: absolute;
+      right: 14px;
+      bottom: 12px;
+      color: #9a9a9f;
+      font-size: 12px;
+      pointer-events: none;
+    }
+
+    .info {
+      position: absolute;
+      z-index: 8;
+      right: 14px;
+      top: 14px;
+      width: min(292px, calc(100vw - 28px));
+      padding: 14px;
+      border: 1px solid rgba(0,0,0,.08);
+      border-radius: 14px;
+      background: rgba(255,255,255,.9);
+      box-shadow: 0 14px 42px rgba(0,0,0,.09);
+      backdrop-filter: blur(24px) saturate(170%);
+    }
+
+    .info-head {
+      display: grid;
+      grid-template-columns: 10px minmax(0,1fr) 26px;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .info-dot { width: 10px; height: 10px; border-radius: 4px; }
+    .info h2 { overflow: hidden; margin: 0; font-size: 16px; letter-spacing: -.025em; text-overflow: ellipsis; white-space: nowrap; }
+    .info-close { width: 26px; height: 26px; border-radius: 50%; color: #6e6e73; background: #ededf0; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1px;
+      overflow: hidden;
+      margin-top: 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--line);
+    }
+
+    .metric { padding: 8px 5px; background: rgba(255,255,255,.96); text-align: center; }
+    .metric strong { display: block; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .metric span { color: #8e8e93; font-size: 11px; }
+    .next { margin: 11px 1px 0; color: #6e6e73; font-size: 13px; }
+
+    .empty {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      color: #86868b;
+      text-align: center;
+    }
+
+    @media (max-width: 700px) {
+      .camera-button { padding-inline: 7px; }
+      .hint { display: none; }
+      .info { top: auto; bottom: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <nav class="view-switch" aria-label="Режим відображення">
+        <a class="view-tab" href="index.html">Гілки</a>
+        <a class="view-tab" href="goalscape.html">Лобі</a>
+        <a class="view-tab active" href="space.html" aria-current="page">3D</a>
+        <a class="view-tab" href="ultra.html">Ультра</a>
+      </nav>
+
+      <div class="camera-switch" aria-label="Ракурс">
+        <button class="camera-button" type="button" data-view="front" aria-pressed="false">Спереду</button>
+        <button class="camera-button" type="button" data-view="spatial" aria-pressed="true">3D</button>
+        <button class="camera-button" type="button" data-view="side" aria-pressed="false">Збоку</button>
+      </div>
+    </header>
+
+    <section class="stage" id="stage">
+      <canvas id="spaceCanvas" tabindex="0" aria-label="Тривимірна карта лобі та часових гілок"></canvas>
+      <div class="hint">Перетягніть, щоб обертати · колесо, щоб масштабувати · натисніть, щоб вибрати</div>
+      <div class="axis-label">час →</div>
+      <aside class="info" id="info" hidden>
+        <div class="info-head">
+          <span class="info-dot" id="infoDot"></span>
+          <h2 id="infoName"></h2>
+          <button class="info-close" id="infoClose" type="button" aria-label="Закрити">×</button>
+        </div>
+        <div class="metrics">
+          <div class="metric"><strong id="infoImportance">0%</strong><span>важливість</span></div>
+          <div class="metric"><strong id="infoProgress">0%</strong><span>прогрес</span></div>
+          <div class="metric"><strong id="infoTime">—</strong><span>час</span></div>
+        </div>
+        <p class="next" id="infoNext"></p>
+      </aside>
+      <div class="empty" id="empty" hidden>Додайте сутності в Лобі, щоб побачити просторову карту.</div>
+    </section>
+  </main>
+
+  <script src="workspace-store.js"></script>
+  <script>
+    (async () => {
+      "use strict";
+
+      const TAU = Math.PI * 2;
+      const canvas = document.getElementById("spaceCanvas");
+      const ctx = canvas.getContext("2d");
+      const stage = document.getElementById("stage");
+      const info = document.getElementById("info");
+      const empty = document.getElementById("empty");
+      const cameraButtons = [...document.querySelectorAll(".camera-button")];
+
+      const workspace = await WorkspaceStore.load({
+        fallbackRoot: { id: "root", name: "Мій простір", color: "#46566f", weight: 100, children: [] },
+        duration: 12,
+        timelineLabel: "Мій час — main"
+      });
+      const branchState = WorkspaceStore.toBranchState(workspace);
+      const branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+
+      let cssWidth = 1;
+      let cssHeight = 1;
+      let dpr = 1;
+      let layout = [];
+      let hits = [];
+      let selectedId = null;
+      let hoveredId = null;
+      let pointer = null;
+      let moved = false;
+
+      const camera = {
+        yaw: .82,
+        pitch: .12,
+        zoom: 1.3,
+        targetYaw: .82,
+        targetPitch: .12,
+        targetZoom: 1.3
+      };
+
+      const presets = {
+        front: { yaw: 0, pitch: 0, zoom: 1.25 },
+        spatial: { yaw: .82, pitch: .12, zoom: 1.3 },
+        side: { yaw: 1.48, pitch: .07, zoom: 1.08 }
+      };
+
+      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+
+      function hexToRgb(hex) {
+        const value = hex.replace("#", "");
+        return {
+          r: parseInt(value.slice(0, 2), 16),
+          g: parseInt(value.slice(2, 4), 16),
+          b: parseInt(value.slice(4, 6), 16)
+        };
+      }
+
+      function rgba(hex, alpha) {
+        const { r, g, b } = hexToRgb(hex);
+        return `rgba(${r},${g},${b},${alpha})`;
+      }
+
+      function nodeProgress(node) {
+        if (!node.children.length) return clamp(Number(node.progress) || 0, 0, 100);
+        const total = node.children.reduce((sum, child) => sum + child.weight, 0) || 1;
+        return node.children.reduce((sum, child) => sum + nodeProgress(child) * child.weight, 0) / total;
+      }
+
+      function maxDepth(node) {
+        return node.children.length ? 1 + Math.max(...node.children.map(maxDepth)) : 0;
+      }
+
+      function buildLayout() {
+        const result = [];
+        function place(parent, start, end, depth, parentItem = null) {
+          const total = parent.children.reduce((sum, child) => sum + child.weight, 0) || 1;
+          let cursor = start;
+          parent.children.forEach((node, index) => {
+            const span = (end - start) * node.weight / total;
+            const nodeEnd = index === parent.children.length - 1 ? end : cursor + span;
+            const mid = (cursor + nodeEnd) / 2;
+            const item = { node, parentItem, depth, start: cursor, end: nodeEnd, mid };
+            result.push(item);
+            place(node, cursor, nodeEnd, depth + 1, item);
+            cursor = nodeEnd;
+          });
+        }
+        place(workspace.root, -Math.PI / 2, -Math.PI / 2 + TAU, 1);
+        return result;
+      }
+
+      layout = buildLayout();
+      empty.hidden = layout.length > 0;
+
+      function modelFor(item) {
+        const depthCount = Math.max(1, maxDepth(workspace.root));
+        const ringWidth = clamp(52 - depthCount * 2, 34, 48);
+        const coreRadius = 68;
+        const radial = coreRadius + (item.depth - .5) * ringWidth;
+        const branch = branchById.get(item.node.id);
+        const duration = Math.max(1, branchState.duration);
+        const depthLength = 690;
+        const startZ = (branch?.start || 0) / duration * depthLength;
+        const endZ = (branch?.end == null ? duration : branch.end) / duration * depthLength;
+
+        let parentPoint = { x: 0, y: 0 };
+        if (item.parentItem) {
+          const parentModel = modelFor(item.parentItem);
+          const parentSpan = Math.max(1, parentModel.endZ - parentModel.startZ);
+          const joinT = clamp((startZ - parentModel.startZ) / parentSpan, 0, 1);
+          parentPoint = pointOnCurve(parentModel, joinT);
+        }
+
+        return {
+          coreRadius,
+          ringWidth,
+          maxRadius: coreRadius + depthCount * ringWidth,
+          startZ,
+          endZ: Math.max(startZ + 18, endZ),
+          parent: { x: parentPoint.x, y: parentPoint.y },
+          target: { x: Math.cos(item.mid) * radial, y: Math.sin(item.mid) * radial }
+        };
+      }
+
+      function project(point) {
+        const cy = Math.cos(camera.yaw);
+        const sy = Math.sin(camera.yaw);
+        const cp = Math.cos(camera.pitch);
+        const sp = Math.sin(camera.pitch);
+        const x1 = point.x * cy + point.z * sy;
+        const z1 = -point.x * sy + point.z * cy;
+        const y1 = point.y * cp - z1 * sp;
+        const z2 = point.y * sp + z1 * cp;
+        const perspective = 860 / Math.max(240, 860 + z2);
+        const scale = perspective * camera.zoom;
+        const originX = cssWidth * (.5 - Math.sin(camera.yaw) * .17);
+        const originY = cssHeight * .52;
+        return { x: originX + x1 * scale, y: originY + y1 * scale, scale, depth: z2 };
+      }
+
+      function pointOnCurve(model, t) {
+        const transition = Math.min(110, Math.max(44, (model.endZ - model.startZ) * .32));
+        const bendEnd = Math.min(model.endZ, model.startZ + transition);
+        const z = model.startZ + (model.endZ - model.startZ) * t;
+        const local = bendEnd === model.startZ ? 1 : clamp((z - model.startZ) / (bendEnd - model.startZ), 0, 1);
+        const ease = local * local * (3 - 2 * local);
+        return {
+          x: model.parent.x + (model.target.x - model.parent.x) * ease,
+          y: model.parent.y + (model.target.y - model.parent.y) * ease,
+          z
+        };
+      }
+
+      function polygon(points, fill, stroke = null, lineWidth = 1) {
+        if (!points.length) return;
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+      }
+
+      function ringPolygon(inner, outer, start, end, z = 0, steps = 18) {
+        const points = [];
+        for (let i = 0; i <= steps; i++) {
+          const angle = start + (end - start) * i / steps;
+          points.push(project({ x: Math.cos(angle) * outer, y: Math.sin(angle) * outer, z }));
+        }
+        for (let i = steps; i >= 0; i--) {
+          const angle = start + (end - start) * i / steps;
+          points.push(project({ x: Math.cos(angle) * inner, y: Math.sin(angle) * inner, z }));
+        }
+        return points;
+      }
+
+      function drawGuideCylinder(maxRadius, depthLength) {
+        const depthAlpha = clamp(Math.abs(camera.yaw) / .42, 0, 1);
+        if (depthAlpha < .02) return;
+        const rings = [0, depthLength * .25, depthLength * .5, depthLength * .75, depthLength];
+        ctx.save();
+        ctx.strokeStyle = `rgba(29,29,31,${.055 * depthAlpha})`;
+        ctx.lineWidth = 1;
+        rings.forEach(z => {
+          const points = [];
+          for (let i = 0; i <= 56; i++) {
+            const angle = TAU * i / 56;
+            points.push(project({ x: Math.cos(angle) * maxRadius, y: Math.sin(angle) * maxRadius, z }));
+          }
+          ctx.beginPath();
+          ctx.moveTo(points[0].x, points[0].y);
+          points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+          ctx.stroke();
+        });
+        for (let i = 0; i < 12; i++) {
+          const angle = TAU * i / 12;
+          const a = project({ x: Math.cos(angle) * maxRadius, y: Math.sin(angle) * maxRadius, z: 0 });
+          const b = project({ x: Math.cos(angle) * maxRadius, y: Math.sin(angle) * maxRadius, z: depthLength });
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawMainAxis(depthLength) {
+        const depthAlpha = clamp(Math.abs(camera.yaw) / .42, 0, 1);
+        if (depthAlpha < .02) return;
+        const a = project({ x: 0, y: 0, z: 0 });
+        const b = project({ x: 0, y: 0, z: depthLength });
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.strokeStyle = `rgba(29,29,31,${.18 * depthAlpha})`;
+        ctx.lineWidth = Math.max(2, 5 * (a.scale + b.scale) / 2);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        ctx.fillStyle = `rgba(29,29,31,${.58 * depthAlpha})`;
+        ctx.font = "650 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(workspace.timelineLabel, b.x + 8, b.y - 7);
+        ctx.restore();
+      }
+
+      function drawTube(item) {
+        const depthAlpha = clamp(Math.abs(camera.yaw) / .42, 0, 1);
+        if (depthAlpha < .02) return;
+        const model = modelFor(item);
+        const samples = 28;
+        const globalShare = (item.end - item.start) / TAU;
+        const selected = item.node.id === selectedId;
+        const hovered = item.node.id === hoveredId;
+        const points = [];
+        for (let i = 0; i <= samples; i++) points.push(project(pointOnCurve(model, i / samples)));
+        const middle = points[Math.floor(samples * .5)];
+        const width = clamp((5 + globalShare * 34) * middle.scale, 2.2, 17);
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = rgba(item.node.color, (selected ? .98 : hovered ? .9 : .72) * depthAlpha);
+        ctx.lineWidth = selected ? width + 3 : width;
+        if (selected) {
+          ctx.shadowColor = rgba(item.node.color, .3);
+          ctx.shadowBlur = 12;
+        }
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+        ctx.stroke();
+        ctx.restore();
+
+        const labelPoint = points[Math.floor(samples * .62)];
+        const end = points[points.length - 1];
+        ctx.beginPath();
+        ctx.arc(end.x, end.y, clamp(4.5 * end.scale, 2.6, 5), 0, TAU);
+        ctx.fillStyle = `rgba(255,255,255,${depthAlpha})`;
+        ctx.fill();
+        ctx.strokeStyle = rgba(item.node.color, .95 * depthAlpha);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (depthAlpha > .45 && labelPoint && (item.depth === 1 || selected || hovered || camera.yaw > 1.1)) {
+          drawLabel(labelPoint.x, labelPoint.y, item.node.name, item.node.color, selected || hovered);
+        }
+
+        hits.push({ id: item.node.id, x: labelPoint?.x || end.x, y: labelPoint?.y || end.y, radius: 22 });
+      }
+
+      function drawLabel(x, y, text, color, emphasized) {
+        ctx.save();
+        ctx.font = `${emphasized ? 700 : 650} 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        const value = text.length > 24 ? `${text.slice(0, 23)}…` : text;
+        const width = ctx.measureText(value).width + 16;
+        const height = 24;
+        ctx.fillStyle = "rgba(255,255,255,.88)";
+        ctx.strokeStyle = rgba(color, emphasized ? .38 : .16);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x - width / 2, y - height / 2, width, height, 7);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = emphasized ? color : "#3a3a3c";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(value, x, y + .5);
+        ctx.restore();
+      }
+
+      function drawFrontMap() {
+        const sorted = [...layout].sort((a, b) => b.depth - a.depth);
+        sorted.forEach(item => {
+          const model = modelFor(item);
+          const inner = model.coreRadius + (item.depth - 1) * model.ringWidth;
+          const outer = inner + model.ringWidth;
+          const selected = item.node.id === selectedId;
+          polygon(
+            ringPolygon(inner, outer, item.start, item.end),
+            rgba(item.node.color, selected ? .28 : .13),
+            selected ? rgba(item.node.color, .95) : "rgba(255,255,255,.95)",
+            selected ? 2.4 : 1.6
+          );
+
+          const progress = nodeProgress(item.node) / 100;
+          if (progress > 0) {
+            const progressInner = outer - (outer - inner) * progress;
+            polygon(ringPolygon(progressInner, outer, item.start, item.end), rgba(item.node.color, .78));
+          }
+
+          if (camera.yaw < .45 && (item.end - item.start) * ((inner + outer) / 2) > 62) {
+            const p = project({ x: Math.cos(item.mid) * ((inner + outer) / 2), y: Math.sin(item.mid) * ((inner + outer) / 2), z: -2 });
+            drawLabel(p.x, p.y, item.node.name, item.node.color, selectedId === item.node.id);
+            hits.push({ id: item.node.id, x: p.x, y: p.y, radius: 24 });
+          }
+        });
+
+        const firstModel = layout[0] ? modelFor(layout[0]) : { coreRadius: 68 };
+        const corePoints = [];
+        for (let i = 0; i <= 52; i++) {
+          const angle = TAU * i / 52;
+          corePoints.push(project({ x: Math.cos(angle) * firstModel.coreRadius, y: Math.sin(angle) * firstModel.coreRadius, z: -3 }));
+        }
+        polygon(corePoints, workspace.root.color, "rgba(255,255,255,.92)", 2);
+        const core = project({ x: 0, y: 0, z: -4 });
+        ctx.fillStyle = "#fff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "700 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.fillText(workspace.root.name.length > 20 ? `${workspace.root.name.slice(0, 19)}…` : workspace.root.name, core.x, core.y - 7);
+        ctx.font = "650 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,.72)";
+        ctx.fillText(`${Math.round(nodeProgress(workspace.root))}%`, core.x, core.y + 13);
+      }
+
+      function draw() {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssWidth, cssHeight);
+        hits = [];
+        if (!layout.length) return;
+
+        const firstModel = modelFor(layout[0]);
+        drawGuideCylinder(firstModel.maxRadius, 690);
+        drawMainAxis(690);
+        [...layout].sort((a, b) => modelFor(b).endZ - modelFor(a).endZ).forEach(drawTube);
+        drawFrontMap();
+      }
+
+      function updateInfo() {
+        const item = layout.find(candidate => candidate.node.id === selectedId);
+        info.hidden = !item;
+        if (!item) return;
+        const branch = branchById.get(item.node.id);
+        document.getElementById("infoDot").style.background = item.node.color;
+        document.getElementById("infoName").textContent = item.node.name;
+        document.getElementById("infoImportance").textContent = `${Math.round(item.node.weight)}%`;
+        document.getElementById("infoProgress").textContent = `${Math.round(nodeProgress(item.node))}%`;
+        document.getElementById("infoTime").textContent = branch?.end == null ? "відкрита" : `${branch.start}–${branch.end}`;
+        document.getElementById("infoNext").textContent = item.node.next || item.node.result || "Наступний хід ще не визначено";
+      }
+
+      function hitAt(x, y) {
+        return [...hits]
+          .reverse()
+          .find(hit => Math.hypot(hit.x - x, hit.y - y) <= hit.radius);
+      }
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        cssWidth = Math.max(1, rect.width);
+        cssHeight = Math.max(1, rect.height);
+        dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+        canvas.width = Math.round(cssWidth * dpr);
+        canvas.height = Math.round(cssHeight * dpr);
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
+        draw();
+      }
+
+      function activatePreset(name) {
+        const preset = presets[name];
+        camera.targetYaw = preset.yaw;
+        camera.targetPitch = preset.pitch;
+        camera.targetZoom = preset.zoom;
+        cameraButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.view === name)));
+      }
+
+      cameraButtons.forEach(button => button.addEventListener("click", () => activatePreset(button.dataset.view)));
+      document.getElementById("infoClose").addEventListener("click", () => { selectedId = null; updateInfo(); });
+
+      canvas.addEventListener("pointerdown", event => {
+        pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
+        moved = false;
+        canvas.setPointerCapture(event.pointerId);
+        canvas.classList.add("dragging");
+      });
+
+      canvas.addEventListener("pointermove", event => {
+        if (pointer && pointer.id === event.pointerId) {
+          const dx = event.clientX - pointer.x;
+          const dy = event.clientY - pointer.y;
+          if (Math.hypot(dx, dy) > 3) moved = true;
+          camera.yaw = camera.targetYaw = clamp(pointer.yaw - dx * .006, -.15, 1.64);
+          camera.pitch = camera.targetPitch = clamp(pointer.pitch + dy * .004, -.35, .38);
+          cameraButtons.forEach(button => button.setAttribute("aria-pressed", "false"));
+          return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        const hit = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+        const id = hit?.id || null;
+        if (id !== hoveredId) { hoveredId = id; draw(); }
+      });
+
+      canvas.addEventListener("pointerup", event => {
+        if (!pointer || pointer.id !== event.pointerId) return;
+        if (!moved) {
+          const rect = canvas.getBoundingClientRect();
+          selectedId = hitAt(event.clientX - rect.left, event.clientY - rect.top)?.id || null;
+          updateInfo();
+        }
+        pointer = null;
+        canvas.classList.remove("dragging");
+      });
+
+      canvas.addEventListener("pointercancel", () => { pointer = null; canvas.classList.remove("dragging"); });
+      canvas.addEventListener("pointerleave", () => { if (!pointer) { hoveredId = null; draw(); } });
+      canvas.addEventListener("wheel", event => {
+        event.preventDefault();
+        camera.targetZoom = clamp(camera.targetZoom * (event.deltaY > 0 ? .92 : 1.08), .55, 1.65);
+      }, { passive: false });
+      canvas.addEventListener("dblclick", () => activatePreset("spatial"));
+
+      function tick() {
+        camera.yaw += (camera.targetYaw - camera.yaw) * .14;
+        camera.pitch += (camera.targetPitch - camera.pitch) * .14;
+        camera.zoom += (camera.targetZoom - camera.zoom) * .14;
+        draw();
+        requestAnimationFrame(tick);
+      }
+
+      new ResizeObserver(resize).observe(stage);
+      resize();
+      tick();
+    })();
+  </script>
+</body>
+</html>

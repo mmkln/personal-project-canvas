@@ -1,0 +1,1705 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Лобі — радіальний простір напрямків</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1d1d1f;
+      --muted: #86868b;
+      --line: #e7e7e9;
+      --soft: #f5f5f7;
+      --accent: #0071e3;
+      --danger: #ff3b30;
+      --panel-width: 272px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; }
+
+    body {
+      margin: 0;
+      overflow: hidden;
+      color: var(--ink);
+      background: #fff;
+      font: 500 14px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea { font: inherit; }
+    button { border: 0; cursor: pointer; }
+
+    .app {
+      display: grid;
+      grid-template-rows: 43px minmax(0, 1fr);
+      height: 100%;
+    }
+
+    .topbar {
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 8px;
+      border-bottom: 1px solid #eeeeef;
+      background: rgba(255,255,255,.88);
+      backdrop-filter: blur(22px) saturate(180%);
+    }
+
+    .brand-row,
+    .toolbar,
+    .view-switch {
+      display: flex;
+      align-items: center;
+    }
+
+    .brand-row { gap: 12px; min-width: 0; }
+    .brand-row h1 { margin: 0; font-size: 16px; line-height: 1; letter-spacing: -.035em; }
+    .brand-row h1, .view-switch { flex: 0 0 auto; }
+    .brand-row h1 { white-space: nowrap; }
+
+    .view-switch {
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: #f1f1f3;
+    }
+
+    .view-tab {
+      padding: 4px 9px;
+      border-radius: 6px;
+      color: #6e6e73;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .view-tab.active { color: #1d1d1f; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .toolbar { gap: 5px; }
+
+    .btn {
+      min-height: 30px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 0 10px;
+      border: 1px solid rgba(0,0,0,.08);
+      border-radius: 8px;
+      color: #1d1d1f;
+      background: rgba(255,255,255,.88);
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .btn:hover { border-color: rgba(0,0,0,.15); background: #fff; }
+    .btn.primary { color: #fff; border-color: var(--accent); background: var(--accent); }
+    .btn.primary:hover { background: #0077ed; }
+    .btn:disabled { opacity: .38; cursor: default; }
+    .icon-btn { width: 30px; padding: 0; border-radius: 50%; }
+    .icon-btn svg, .btn svg { width: 15px; height: 15px; }
+
+    .save-status { min-width: 58px; color: #8e8e93; text-align: center; font-size: 11px; opacity: 0; transition: opacity .18s ease; }
+    .save-status.visible { opacity: 1; }
+
+    .workspace {
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 48%, rgba(0,113,227,.025), transparent 48%),
+        #fff;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: 0;
+      touch-action: none;
+    }
+
+    .map-nav {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      max-width: calc(100% - 24px);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid rgba(0,0,0,.06);
+      border-radius: 10px;
+      background: rgba(255,255,255,.88);
+      box-shadow: 0 5px 20px rgba(0,0,0,.05);
+      backdrop-filter: blur(16px);
+    }
+
+    .crumb {
+      max-width: 150px;
+      overflow: hidden;
+      padding: 4px 7px;
+      border-radius: 6px;
+      color: #6e6e73;
+      background: transparent;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+
+    .crumb:hover { color: #1d1d1f; background: #f2f2f4; }
+    .crumb:last-child { color: #1d1d1f; font-weight: 650; }
+    .crumb-sep { color: #c2c2c5; font-size: 11px; }
+
+    .canvas-actions {
+      position: absolute;
+      z-index: 9;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .canvas-action,
+    .canvas-progress-handle {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+    }
+
+    .canvas-action {
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: 1px solid rgba(0,0,0,.09);
+      border-radius: 50%;
+      color: #1d1d1f;
+      background: rgba(255,255,255,.94);
+      box-shadow: 0 8px 24px rgba(0,0,0,.14);
+      backdrop-filter: blur(16px) saturate(170%);
+      transition: transform .15s ease, background .15s ease;
+    }
+
+    .canvas-action:hover { transform: translate(-50%, -50%) scale(1.06); background: #fff; }
+    .canvas-action.add { color: #fff; border-color: transparent; background: var(--action-color, var(--accent)); }
+    .canvas-action svg { width: 17px; height: 17px; }
+    .canvas-action.open svg { transform: rotate(var(--arrow-angle, 0rad)); }
+
+    .canvas-progress-handle {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border: 3px solid #fff;
+      border-radius: 50%;
+      background: var(--action-color, var(--accent));
+      box-shadow: 0 3px 12px rgba(0,0,0,.28);
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .canvas-progress-handle:active { cursor: grabbing; transform: translate(-50%, -50%) scale(1.12); }
+
+    .tooltip {
+      position: absolute;
+      z-index: 8;
+      max-width: 220px;
+      padding: 8px 10px;
+      border: 1px solid rgba(0,0,0,.08);
+      border-radius: 10px;
+      color: #1d1d1f;
+      background: rgba(255,255,255,.94);
+      box-shadow: 0 10px 30px rgba(0,0,0,.12);
+      pointer-events: none;
+      backdrop-filter: blur(18px);
+    }
+
+    .tooltip strong { display: block; margin-bottom: 3px; font-size: 13px; }
+    .tooltip span { color: #77777c; font-size: 11px; }
+    [hidden] { display: none !important; }
+
+    .inspector {
+      position: absolute;
+      z-index: 15;
+      top: 0;
+      right: 0;
+      width: min(310px, 92vw);
+      height: 100%;
+      overflow: auto;
+      padding: 12px;
+      border-left: 1px solid rgba(0,0,0,.07);
+      background: rgba(250,250,252,.94);
+      box-shadow: -18px 0 50px rgba(0,0,0,.12);
+      scrollbar-width: thin;
+      transform: translateX(103%);
+      transition: transform .22s ease;
+      backdrop-filter: blur(24px) saturate(180%);
+    }
+
+    .workspace.inspector-open .inspector { transform: translateX(0); }
+
+    .inspector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 11px;
+    }
+
+    .inspector-head h2 { margin: 0; font-size: 15px; letter-spacing: -.02em; }
+    .close-inspector { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: #6e6e73; background: #e9e9eb; }
+
+    .selection-meta {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 8px;
+      color: #6e6e73;
+      font-size: 12px;
+    }
+
+    .selection-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
+    .selection-level { margin-left: auto; color: #a1a1a6; }
+
+    .field { margin-bottom: 10px; }
+    .field-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 7px; }
+
+    label,
+    .field-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 0 0 5px;
+      color: #6e6e73;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .field-value { color: #1d1d1f; font-variant-numeric: tabular-nums; }
+
+    input[type="text"],
+    input[type="date"],
+    select,
+    textarea {
+      width: 100%;
+      border: 1px solid #dedee1;
+      border-radius: 8px;
+      color: #1d1d1f;
+      background: #fff;
+      outline: 0;
+      font-size: 13px;
+    }
+
+    input[type="text"], input[type="date"], select { height: 34px; padding: 0 9px; }
+    textarea { min-height: 62px; padding: 8px 9px; resize: vertical; line-height: 1.4; }
+    input:focus, select:focus, textarea:focus { border-color: #75b5f4; box-shadow: 0 0 0 3px rgba(0,113,227,.1); }
+
+    input[type="color"] {
+      width: 56px;
+      height: 34px;
+      padding: 3px;
+      border: 1px solid #dedee1;
+      border-radius: 8px;
+      background: #fff;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 20px;
+      margin: 0;
+      accent-color: var(--accent);
+    }
+
+    input[type="range"]:disabled { opacity: .45; }
+    .field-note { margin-top: 3px; color: #9a9a9f; font-size: 11px; }
+
+    .subgoals {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+    }
+
+    .subgoals-title {
+      margin-bottom: 6px;
+      color: #86868b;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .subgoals-list {
+      display: grid;
+      gap: 4px;
+    }
+
+    .subgoal-row {
+      width: 100%;
+      padding: 7px;
+      border-radius: 8px;
+      color: var(--ink);
+      background: transparent;
+      text-align: left;
+    }
+
+    .subgoal-row:hover,
+    .subgoal-row:focus-visible {
+      background: var(--soft);
+    }
+
+    .subgoal-row:focus-visible {
+      outline: 2px solid rgba(0,113,227,.28);
+      outline-offset: -2px;
+    }
+
+    .subgoal-head {
+      display: grid;
+      grid-template-columns: 8px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .subgoal-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 3px;
+    }
+
+    .subgoal-name {
+      overflow: hidden;
+      font-size: 13px;
+      font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .subgoal-value {
+      color: #6e6e73;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .subgoal-track {
+      display: block;
+      height: 4px;
+      margin: 6px 0 0 15px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #e8e8ed;
+    }
+
+    .subgoal-fill {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+    }
+
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1px;
+      overflow: hidden;
+      margin: 12px 0;
+      border: 1px solid #e4e4e6;
+      border-radius: 9px;
+      background: #e4e4e6;
+    }
+
+    .summary-item { padding: 8px 4px; text-align: center; background: rgba(255,255,255,.92); }
+    .summary-item strong { display: block; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .summary-item span { color: #8e8e93; font-size: 10px; }
+
+    .inspector-actions {
+      position: sticky;
+      bottom: -12px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin: 12px -12px -12px;
+      padding: 10px 12px 12px;
+      border-top: 1px solid rgba(0,0,0,.06);
+      background: rgba(250,250,252,.94);
+      backdrop-filter: blur(18px);
+    }
+
+    .more-menu { position: relative; }
+    .more-menu summary { list-style: none; }
+    .more-menu summary::-webkit-details-marker { display: none; }
+    .more-menu[open] summary { background: #e9e9eb; }
+    .more-popover {
+      position: absolute;
+      z-index: 30;
+      top: 34px;
+      right: 0;
+      width: 190px;
+      padding: 5px;
+      border: 1px solid rgba(0,0,0,.08);
+      border-radius: 11px;
+      background: rgba(255,255,255,.96);
+      box-shadow: 0 14px 40px rgba(0,0,0,.14);
+      backdrop-filter: blur(22px);
+    }
+    .menu-button { width: 100%; padding: 8px 9px; border-radius: 7px; color: #1d1d1f; background: transparent; text-align: left; font-size: 12px; }
+    .menu-button:hover { background: #f2f2f4; }
+    .menu-button.danger { color: var(--danger); }
+
+    .action {
+      min-height: 34px;
+      padding: 0 8px;
+      border: 1px solid #dedee1;
+      border-radius: 8px;
+      color: #1d1d1f;
+      background: #fff;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .action:hover { background: #f6f6f7; }
+    .action.primary { color: var(--accent); }
+    .action.full { grid-column: 1 / -1; }
+    .action.danger { grid-column: 1 / -1; color: var(--danger); }
+    .action:disabled { opacity: .35; cursor: default; }
+
+    .toast {
+      position: fixed;
+      z-index: 50;
+      left: 50%;
+      bottom: 18px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      color: #fff;
+      background: rgba(29,29,31,.9);
+      opacity: 0;
+      transform: translate(-50%, 8px);
+      transition: .18s ease;
+      pointer-events: none;
+      font-size: 12px;
+    }
+
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0,0,0,0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media (max-width: 760px) {
+      :root { --panel-width: min(88vw, 300px); }
+      .brand-row h1, .save-status { display: none; }
+      .stage { width: 100%; height: 100%; }
+      .inspector {
+        width: var(--panel-width);
+      }
+      .btn-label { display: none; }
+      .btn.primary { width: 30px; padding: 0; border-radius: 50%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand-row">
+        <nav class="view-switch" aria-label="Режим відображення">
+          <a class="view-tab" href="index.html">Гілки</a>
+          <a class="view-tab active" href="goalscape.html" aria-current="page">Лобі</a>
+          <a class="view-tab" href="space.html">3D</a>
+          <a class="view-tab" href="ultra.html">Ультра</a>
+        </nav>
+      </div>
+
+      <div class="toolbar" aria-label="Інструменти">
+        <span class="save-status" id="saveStatus" role="status" aria-live="polite">Збережено</span>
+        <details class="more-menu">
+          <summary class="btn icon-btn" aria-label="Інші дії" title="Інші дії">
+            <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+          </summary>
+          <div class="more-popover">
+            <button class="menu-button" id="exportBtn" type="button">Експортувати PNG</button>
+            <button class="menu-button danger" id="resetBtn" type="button">Відновити приклад</button>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <section class="workspace" id="workspace">
+      <div class="stage" id="stage">
+        <canvas id="mapCanvas" tabindex="0" aria-label="Інтерактивна радіальна карта напрямків" aria-describedby="mapDescription"></canvas>
+        <p class="sr-only" id="mapDescription">Центральний круг показує поточний фокус. Сектори навколо — вкладені напрямки. Їх ширина означає важливість, а темне радіальне заповнення — прогрес.</p>
+        <nav class="map-nav" id="breadcrumbs" aria-label="Поточний рівень"></nav>
+        <div class="tooltip" id="tooltip" hidden></div>
+
+        <div class="canvas-actions" id="canvasActions" hidden>
+          <button class="canvas-action open" id="canvasOpenBtn" type="button" aria-label="Відкрити сектор" title="Відкрити сектор">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h12M13 8l4 4-4 4"/></svg>
+          </button>
+          <button class="canvas-action add" id="canvasAddBtn" type="button" aria-label="Додати підсектор" title="Додати підсектор">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button class="canvas-action more" id="canvasMoreBtn" type="button" aria-label="Редагувати сектор" title="Редагувати сектор">
+            <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+          </button>
+          <button class="canvas-progress-handle" id="canvasProgressHandle" type="button" role="slider" aria-label="Прогрес сектора" aria-valuemin="0" aria-valuemax="100" title="Перетягніть, щоб змінити прогрес"></button>
+        </div>
+
+      </div>
+
+      <aside class="inspector" id="inspector" aria-hidden="true" inert>
+        <div class="inspector-head">
+          <h2>Редагування</h2>
+          <button class="close-inspector" id="closeInspectorBtn" type="button" aria-label="Закрити">×</button>
+        </div>
+
+        <form id="nodeForm" autocomplete="off">
+          <div class="selection-meta">
+            <span class="selection-dot" id="selectionDot"></span>
+            <span class="selection-level" id="selectionLevel">Рівень 1</span>
+          </div>
+
+          <div class="field">
+            <label for="nameInput">Назва</label>
+            <input id="nameInput" type="text" maxlength="42" />
+          </div>
+
+          <div class="field" id="parentField">
+            <label for="parentSelect">Належить до</label>
+            <select id="parentSelect"></select>
+          </div>
+
+          <div class="field" id="importanceField">
+            <label for="importanceInput"><span>Важливість</span><span class="field-value" id="importanceValue">25%</span></label>
+            <input id="importanceInput" type="range" min="1" max="100" step="1" />
+            <div class="field-note">Сусідні сектори разом завжди займають 100%.</div>
+          </div>
+
+          <div class="field">
+            <label for="progressInput"><span>Прогрес</span><span class="field-value" id="progressValue">0%</span></label>
+            <input id="progressInput" type="range" min="0" max="100" step="1" />
+            <div class="field-note" id="progressNote">Заповнюється від зовнішнього краю до центру.</div>
+          </div>
+
+          <section class="subgoals" id="subgoalsSection" hidden>
+            <div class="subgoals-title">Підцілі</div>
+            <div class="subgoals-list" id="subgoalsList"></div>
+          </section>
+
+          <div class="field">
+            <label for="nextInput">Наступний хід</label>
+            <input id="nextInput" type="text" maxlength="80" placeholder="Який наступний хід?" />
+          </div>
+
+          <div class="field">
+            <label for="notesInput">Нотатка</label>
+            <textarea id="notesInput" maxlength="500" placeholder="Контекст, критерій результату або обмеження"></textarea>
+          </div>
+        </form>
+
+        <div class="inspector-actions">
+          <button class="action primary" id="addChildBtn" type="button">Додати всередину</button>
+          <button class="action" id="collapseBtn" type="button">Згорнути</button>
+          <button class="action danger" id="deleteBtn" type="button">Видалити сектор</button>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="workspace-store.js"></script>
+  <script>
+    (async () => {
+      "use strict";
+
+      const STORAGE_KEY = WorkspaceStore.STORAGE_KEY;
+      const TAU = Math.PI * 2;
+      const START_ANGLE = -Math.PI / 2;
+      const PALETTE = ["#6e5ce6", "#0071e3", "#00a88f", "#ff8a00", "#e44d7a", "#5576c8", "#8d62d9", "#2f9f57"];
+
+      const initialState = () => ({
+        root: {
+          id: "root",
+          name: "Мій простір",
+          color: "#46566f",
+          weight: 100,
+          progress: 0,
+          next: "Обрати один напрямок для активної уваги",
+          due: "",
+          notes: "Верхній огляд того, що я можу розвивати та реалізовувати.",
+          collapsed: false,
+          children: [
+            {
+              id: "digital",
+              name: "Цифрові продукти",
+              color: "#6e5ce6",
+              weight: 34,
+              progress: 0,
+              next: "Визначити найсильнішу продуктову гіпотезу",
+              due: "",
+              notes: "Продукти, які перетворюють мої системи та знання на інструменти.",
+              collapsed: false,
+              children: [
+                { id: "workspace", name: "Персональний workspace", color: "#7a67ea", weight: 58, progress: 44, next: "Протестувати радіальну карту", due: "", notes: "", collapsed: false, children: [] },
+                { id: "ai-tool", name: "AI-інструмент", color: "#957fe8", weight: 42, progress: 18, next: "Описати одну корисну автоматизацію", due: "", notes: "", collapsed: false, children: [] }
+              ]
+            },
+            {
+              id: "growth",
+              name: "Професійний розвиток",
+              color: "#0071e3",
+              weight: 27,
+              progress: 0,
+              next: "Обрати навичку з найбільшим важелем",
+              due: "",
+              notes: "",
+              collapsed: false,
+              children: [
+                { id: "systems", name: "Системне мислення", color: "#1682e8", weight: 55, progress: 62, next: "Розібрати одну систему", due: "", notes: "", collapsed: false, children: [] },
+                { id: "design", name: "Product design", color: "#56a4eb", weight: 45, progress: 38, next: "Зробити critique цього інтерфейсу", due: "", notes: "", collapsed: false, children: [] }
+              ]
+            },
+            {
+              id: "creative",
+              name: "Творчість",
+              color: "#e44d7a",
+              weight: 20,
+              progress: 0,
+              next: "Завершити одну малу роботу",
+              due: "",
+              notes: "",
+              collapsed: false,
+              children: [
+                { id: "visual", name: "Візуальні концепції", color: "#eb678c", weight: 100, progress: 28, next: "Зібрати серію з трьох образів", due: "", notes: "", collapsed: false, children: [] }
+              ]
+            },
+            {
+              id: "opportunities",
+              name: "Нові можливості",
+              color: "#00a88f",
+              weight: 19,
+              progress: 0,
+              next: "Перевірити, що варте експерименту",
+              due: "",
+              notes: "Сигнали та варіанти, які ще не стали проєктами.",
+              collapsed: false,
+              children: [
+                { id: "collab", name: "Партнерство", color: "#19b69e", weight: 53, progress: 12, next: "Написати потенційному партнеру", due: "", notes: "", collapsed: false, children: [] },
+                { id: "market", name: "Новий ринок", color: "#50c2ae", weight: 47, progress: 8, next: "Зібрати п'ять сигналів попиту", due: "", notes: "", collapsed: false, children: [] }
+              ]
+            }
+          ]
+        }
+      });
+
+      const canvas = document.getElementById("mapCanvas");
+      const ctx = canvas.getContext("2d");
+      const stage = document.getElementById("stage");
+      const workspace = document.getElementById("workspace");
+      const tooltip = document.getElementById("tooltip");
+      const toast = document.getElementById("toast");
+
+      const ui = {
+        saveStatus: document.getElementById("saveStatus"),
+        breadcrumbs: document.getElementById("breadcrumbs"),
+        export: document.getElementById("exportBtn"),
+        reset: document.getElementById("resetBtn"),
+        closeInspector: document.getElementById("closeInspectorBtn"),
+        canvasActions: document.getElementById("canvasActions"),
+        actionOpen: document.getElementById("canvasOpenBtn"),
+        actionAdd: document.getElementById("canvasAddBtn"),
+        actionMore: document.getElementById("canvasMoreBtn"),
+        progressHandle: document.getElementById("canvasProgressHandle"),
+        selectionDot: document.getElementById("selectionDot"),
+        selectionLevel: document.getElementById("selectionLevel"),
+        name: document.getElementById("nameInput"),
+        parentField: document.getElementById("parentField"),
+        parent: document.getElementById("parentSelect"),
+        importanceField: document.getElementById("importanceField"),
+        importance: document.getElementById("importanceInput"),
+        importanceValue: document.getElementById("importanceValue"),
+        progress: document.getElementById("progressInput"),
+        progressValue: document.getElementById("progressValue"),
+        progressNote: document.getElementById("progressNote"),
+        subgoalsSection: document.getElementById("subgoalsSection"),
+        subgoalsList: document.getElementById("subgoalsList"),
+        next: document.getElementById("nextInput"),
+        notes: document.getElementById("notesInput"),
+        addChild: document.getElementById("addChildBtn"),
+        collapse: document.getElementById("collapseBtn"),
+        remove: document.getElementById("deleteBtn")
+      };
+
+      let state = await loadState();
+      let selectedId = state.root.id;
+      let focusId = state.root.id;
+      let cssWidth = 1;
+      let cssHeight = 1;
+      let dpr = 1;
+      let center = { x: 0, y: 0 };
+      let rootRadius = 78;
+      let ringWidth = 92;
+      let hits = [];
+      let hoverId = null;
+      let selectionVisible = false;
+      let progressDrag = null;
+      let saveTimer = null;
+      let toastTimer = null;
+
+      async function loadState() {
+        const workspace = await WorkspaceStore.load({
+          fallbackRoot: initialState().root,
+          duration: 12,
+          timelineLabel: "Мій час — main"
+        });
+        const normalized = normalizeState(workspace);
+        await WorkspaceStore.save(normalized);
+        return normalized;
+      }
+
+      function normalizeState(source) {
+        const fallback = initialState();
+        const root = source && source.root ? source.root : fallback.root;
+        function normalize(node, index = 0) {
+          const safe = node || {};
+          return {
+            id: safe.id || uid("sector"),
+            name: String(safe.name || "Новий сектор"),
+            color: /^#[0-9a-f]{6}$/i.test(safe.color || "") ? safe.color : PALETTE[index % PALETTE.length],
+            weight: clamp(Number(safe.weight) || 1, 1, 100),
+            progress: clamp(Number(safe.progress) || 0, 0, 100),
+            next: String(safe.next || ""),
+            result: String(safe.result || ""),
+            due: String(safe.due || ""),
+            notes: String(safe.notes || ""),
+            collapsed: Boolean(safe.collapsed),
+            timeline: safe.timeline && typeof safe.timeline === "object"
+              ? {
+                  start: Number(safe.timeline.start) || 0,
+                  end: safe.timeline.end == null || safe.timeline.end === "" ? null : Number(safe.timeline.end),
+                  lane: Number(safe.timeline.lane) || 0,
+                  mergeTargetId: safe.timeline.mergeTargetId || null,
+                  tasks: Array.isArray(safe.timeline.tasks) ? safe.timeline.tasks : []
+                }
+              : null,
+            children: Array.isArray(safe.children) ? safe.children.map((child, i) => normalize(child, i)) : []
+          };
+        }
+        const normalizedRoot = normalize(root);
+        normalizeTreeWeights(normalizedRoot);
+        normalizedRoot.weight = 100;
+        return {
+          version: 1,
+          duration: Number(source?.duration) || 12,
+          timelineLabel: source?.timelineLabel || "Мій час — main",
+          root: normalizedRoot
+        };
+      }
+
+      function uid(prefix) { return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`; }
+      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+      function roundWeight(value) { return Math.round(value * 1000) / 1000; }
+
+      function normalizeChildrenWeights(parent) {
+        const children = parent?.children || [];
+        if (!children.length) return;
+        const total = children.reduce((sum, child) => sum + Math.max(0, Number(child.weight) || 0), 0);
+        if (total <= 0) {
+          const equal = 100 / children.length;
+          children.forEach(child => { child.weight = roundWeight(equal); });
+        } else {
+          children.forEach(child => {
+            child.weight = roundWeight(Math.max(0, Number(child.weight) || 0) / total * 100);
+          });
+        }
+        const drift = 100 - children.reduce((sum, child) => sum + child.weight, 0);
+        children[children.length - 1].weight = roundWeight(children[children.length - 1].weight + drift);
+      }
+
+      function normalizeTreeWeights(node) {
+        normalizeChildrenWeights(node);
+        node.children.forEach(normalizeTreeWeights);
+      }
+
+      function addChildWithShare(parent, child) {
+        normalizeChildrenWeights(parent);
+        const count = parent.children.length;
+        if (!count) {
+          child.weight = 100;
+        } else {
+          const newShare = 100 / (count + 1);
+          const scale = (100 - newShare) / 100;
+          parent.children.forEach(sibling => { sibling.weight = roundWeight(sibling.weight * scale); });
+          child.weight = roundWeight(newShare);
+        }
+        parent.children.push(child);
+        normalizeChildrenWeights(parent);
+      }
+
+      function setSiblingImportance(node, requestedShare) {
+        const parent = findParent(node.id);
+        if (!parent) return;
+        const siblings = parent.children.filter(sibling => sibling.id !== node.id);
+        if (!siblings.length) {
+          node.weight = 100;
+          return;
+        }
+        const target = clamp(Number(requestedShare) || 1, 1, 100 - siblings.length);
+        const remaining = 100 - target;
+        const flexible = Math.max(0, remaining - siblings.length);
+        const basis = siblings.reduce((sum, sibling) => sum + Math.max(0, sibling.weight), 0) || siblings.length;
+        siblings.forEach(sibling => {
+          const ratio = basis ? Math.max(0, sibling.weight) / basis : 1 / siblings.length;
+          sibling.weight = roundWeight(1 + flexible * ratio);
+        });
+        node.weight = roundWeight(target);
+        normalizeChildrenWeights(parent);
+      }
+
+      function walk(node, fn, parent = null, depth = 0) {
+        if (fn(node, parent, depth) === false) return;
+        node.children.forEach(child => walk(child, fn, node, depth + 1));
+      }
+
+      function findNode(id) {
+        let result = null;
+        walk(state.root, node => {
+          if (node.id === id) { result = node; return false; }
+        });
+        return result;
+      }
+
+      function findParent(id) {
+        let result = null;
+        walk(state.root, (node, parent) => {
+          if (node.id === id) { result = parent; return false; }
+        });
+        return result;
+      }
+
+      function pathTo(id) {
+        const path = [];
+        function search(node) {
+          path.push(node);
+          if (node.id === id) return true;
+          for (const child of node.children) if (search(child)) return true;
+          path.pop();
+          return false;
+        }
+        search(state.root);
+        return path;
+      }
+
+      function descendants(node) {
+        const ids = new Set();
+        walk(node, child => ids.add(child.id));
+        return ids;
+      }
+
+      function nodeProgress(node) {
+        if (!node.children.length) return clamp(Number(node.progress) || 0, 0, 100);
+        const total = node.children.reduce((sum, child) => sum + child.weight, 0) || 1;
+        return node.children.reduce((sum, child) => sum + nodeProgress(child) * child.weight, 0) / total;
+      }
+
+      function countLeaves(node) {
+        if (!node.children.length) return 1;
+        return node.children.reduce((sum, child) => sum + countLeaves(child), 0);
+      }
+
+      function maxDepth(node) {
+        if (!node.children.length || node.collapsed) return 0;
+        return 1 + Math.max(...node.children.map(maxDepth));
+      }
+
+      function actualMaxDepth(node) {
+        if (!node.children.length) return 0;
+        return 1 + Math.max(...node.children.map(actualMaxDepth));
+      }
+
+      function levelOf(id) { return Math.max(0, pathTo(id).length - 1); }
+
+      function siblingShare(node) {
+        const parent = findParent(node.id);
+        if (!parent) return 100;
+        return node.weight;
+      }
+
+      function scheduleSave() {
+        clearTimeout(saveTimer);
+        ui.saveStatus.textContent = "Зберігаю…";
+        ui.saveStatus.classList.add("visible");
+        saveTimer = setTimeout(async () => {
+          await WorkspaceStore.save(state);
+          ui.saveStatus.textContent = "Збережено";
+          setTimeout(() => ui.saveStatus.classList.remove("visible"), 650);
+        }, 130);
+      }
+
+      function commit() {
+        scheduleSave();
+        renderInspector();
+        updateCanvasActions();
+        draw();
+      }
+
+      function showToast(message) {
+        toast.textContent = message;
+        toast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("show"), 1700);
+      }
+
+      function setInspectorOpen(open) {
+        workspace.classList.toggle("inspector-open", open);
+        const inspector = document.getElementById("inspector");
+        inspector.inert = !open;
+        inspector.setAttribute("aria-hidden", String(!open));
+        updateCanvasActions();
+      }
+
+      function resizeCanvas() {
+        const rect = stage.getBoundingClientRect();
+        cssWidth = Math.max(1, rect.width);
+        cssHeight = Math.max(1, rect.height);
+        dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+        canvas.width = Math.round(cssWidth * dpr);
+        canvas.height = Math.round(cssHeight * dpr);
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
+        draw();
+      }
+
+      function hexToRgb(hex) {
+        const value = hex.replace("#", "");
+        return {
+          r: parseInt(value.slice(0, 2), 16),
+          g: parseInt(value.slice(2, 4), 16),
+          b: parseInt(value.slice(4, 6), 16)
+        };
+      }
+
+      function rgba(hex, alpha) {
+        const { r, g, b } = hexToRgb(hex);
+        return `rgba(${r},${g},${b},${alpha})`;
+      }
+
+      function wedgePath(cx, cy, inner, outer, start, end) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, outer, start, end);
+        ctx.arc(cx, cy, inner, end, start, true);
+        ctx.closePath();
+      }
+
+      function visibleLayout(focus) {
+        const depth = Math.max(1, maxDepth(focus));
+        const usableHeight = Math.max(300, cssHeight - 48);
+        const maxRadius = Math.max(140, Math.min(cssWidth / 2 - 28, usableHeight / 2 - 4));
+        rootRadius = clamp(maxRadius * .24, 62, 88);
+        ringWidth = Math.max(42, (maxRadius - rootRadius) / depth);
+        const layout = [];
+
+        function place(parent, start, end, level) {
+          if (parent.collapsed || !parent.children.length) return;
+          const total = parent.children.reduce((sum, child) => sum + child.weight, 0) || 1;
+          let cursor = start;
+          parent.children.forEach((node, index) => {
+            const span = (end - start) * node.weight / total;
+            const nodeStart = cursor;
+            const nodeEnd = index === parent.children.length - 1 ? end : cursor + span;
+            const inner = rootRadius + (level - 1) * ringWidth + 1;
+            const outer = rootRadius + level * ringWidth - 1;
+            layout.push({ node, start: nodeStart, end: nodeEnd, inner, outer, level, parent });
+            if (!node.collapsed) place(node, nodeStart, nodeEnd, level + 1);
+            cursor = nodeEnd;
+          });
+        }
+
+        place(focus, START_ANGLE, START_ANGLE + TAU, 1);
+        return layout;
+      }
+
+      function fitText(text, maxWidth) {
+        if (ctx.measureText(text).width <= maxWidth) return text;
+        let value = text;
+        while (value.length > 2 && ctx.measureText(`${value}…`).width > maxWidth) value = value.slice(0, -1);
+        return `${value}…`;
+      }
+
+      function wrapLabel(text, maxWidth, maxLines = 2) {
+        const words = String(text).trim().split(/\s+/);
+        const lines = [];
+        let line = "";
+
+        while (words.length) {
+          const word = words[0];
+          const candidate = line ? `${line} ${word}` : word;
+
+          if (!line || ctx.measureText(candidate).width <= maxWidth) {
+            line = candidate;
+            words.shift();
+            continue;
+          }
+
+          lines.push(line);
+          line = "";
+          if (lines.length === maxLines - 1) break;
+        }
+
+        if (words.length) line = [line, ...words].filter(Boolean).join(" ");
+        if (line) lines.push(line);
+
+        return lines.slice(0, maxLines).map(value => fitText(value, maxWidth));
+      }
+
+      function drawSectorLabel(item, progress) {
+        const { node, inner, outer, start, end } = item;
+        const midAngle = (start + end) / 2;
+        const midRadius = (inner + outer) / 2;
+        const radialHeight = outer - inner;
+        const arcWidth = (end - start) * midRadius - 16;
+
+        if (arcWidth < 54 || radialHeight < 42) return;
+
+        const x = center.x + Math.cos(midAngle) * midRadius;
+        const y = center.y + Math.sin(midAngle) * midRadius;
+        const maxWidth = Math.min(arcWidth, radialHeight * 2.2);
+        const fontSize = arcWidth < 90 ? 11 : 12;
+        const lineHeight = fontSize + 3;
+        const showPercentage = arcWidth >= 68 && radialHeight >= 54;
+        const labelOnProgress = progress >= .5;
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `650 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+
+        const lines = wrapLabel(node.name, maxWidth, 2);
+        const rowCount = lines.length + (showPercentage ? 1 : 0);
+        let currentY = y - ((rowCount - 1) * lineHeight) / 2;
+
+        ctx.fillStyle = labelOnProgress ? "rgba(255,255,255,.96)" : "#29292c";
+        lines.forEach(line => {
+          ctx.fillText(line, x, currentY);
+          currentY += lineHeight;
+        });
+
+        if (showPercentage) {
+          ctx.font = `550 ${Math.max(10, fontSize - 1)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          ctx.fillStyle = labelOnProgress ? "rgba(255,255,255,.76)" : "#6e6e73";
+          ctx.fillText(`${Math.round(node.weight)}%`, x, currentY);
+        }
+
+        ctx.restore();
+      }
+
+      function draw() {
+        const focus = findNode(focusId) || state.root;
+        if (!findNode(focusId)) focusId = state.root.id;
+        if (!findNode(selectedId)) selectedId = focus.id;
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssWidth, cssHeight);
+        const usableHeight = Math.max(300, cssHeight - 48);
+        center = { x: cssWidth / 2, y: 24 + usableHeight / 2 };
+        const layout = visibleLayout(focus);
+        hits = [];
+
+        if (focus.children.length && !focus.collapsed) {
+          const maxR = rootRadius + Math.max(1, maxDepth(focus)) * ringWidth;
+          ctx.save();
+          ctx.strokeStyle = "rgba(0,0,0,.035)";
+          ctx.lineWidth = 1;
+          for (let r = rootRadius; r <= maxR + 1; r += ringWidth) {
+            ctx.beginPath();
+            ctx.arc(center.x, center.y, r, 0, TAU);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        layout.forEach(item => {
+          const { node, inner, outer, start, end } = item;
+          const progress = nodeProgress(node) / 100;
+          const selected = node.id === selectedId;
+          const hovered = node.id === hoverId;
+
+          wedgePath(center.x, center.y, inner, outer, start, end);
+          ctx.fillStyle = rgba(node.color, selected || hovered ? .19 : .11);
+          ctx.fill();
+
+          if (progress > 0) {
+            const progressInner = outer - (outer - inner) * progress;
+            wedgePath(center.x, center.y, progressInner, outer, start, end);
+            ctx.fillStyle = rgba(node.color, selected ? .9 : .72);
+            ctx.fill();
+          }
+
+          wedgePath(center.x, center.y, inner, outer, start, end);
+          ctx.strokeStyle = "rgba(255,255,255,.96)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          if (selected || hovered) {
+            wedgePath(center.x, center.y, inner, outer, start, end);
+            ctx.strokeStyle = rgba(node.color, selected ? .95 : .55);
+            ctx.lineWidth = selected ? 2.6 : 1.5;
+            ctx.stroke();
+          }
+
+          drawSectorLabel(item, progress);
+
+          hits.push({ ...item, id: node.id });
+        });
+
+        const focusProgress = nodeProgress(focus);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, rootRadius - 4, 0, TAU);
+        ctx.fillStyle = focus.color;
+        ctx.shadowColor = rgba(focus.color, .22);
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 8;
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+
+        if (focus.id === selectedId) {
+          ctx.beginPath();
+          ctx.arc(center.x, center.y, rootRadius - 1.5, 0, TAU);
+          ctx.strokeStyle = rgba(focus.color, .24);
+          ctx.lineWidth = 5;
+          ctx.stroke();
+        }
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#fff";
+        ctx.font = `700 ${rootRadius < 72 ? 13 : 15}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.fillText(fitText(focus.name, rootRadius * 1.5), center.x, center.y - 8);
+        ctx.font = "650 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,.75)";
+        ctx.fillText(`${Math.round(focusProgress)}%`, center.x, center.y + 14);
+        ctx.restore();
+
+        if (!focus.children.length) {
+          ctx.save();
+          ctx.textAlign = "center";
+          ctx.font = "500 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+          ctx.fillStyle = "rgba(29,29,31,.4)";
+          ctx.fillText("Додайте підсектор, щоб розкласти цей напрямок", center.x, center.y + rootRadius + 30);
+          ctx.restore();
+        }
+
+        renderBreadcrumbs();
+        updateCanvasActions();
+      }
+
+      function canvasPoint(event) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      }
+
+      function angleAt(point) {
+        let angle = Math.atan2(point.y - center.y, point.x - center.x);
+        if (angle < START_ANGLE) angle += TAU;
+        return angle;
+      }
+
+      function hitAt(point) {
+        const dx = point.x - center.x;
+        const dy = point.y - center.y;
+        const radius = Math.hypot(dx, dy);
+        if (radius <= rootRadius - 2) return { id: focusId, center: true };
+        const angle = angleAt(point);
+        for (let i = hits.length - 1; i >= 0; i -= 1) {
+          const hit = hits[i];
+          if (radius >= hit.inner && radius <= hit.outer && angle >= hit.start && angle <= hit.end) return hit;
+        }
+        return null;
+      }
+
+      function renderBreadcrumbs() {
+        const path = pathTo(focusId);
+        ui.breadcrumbs.innerHTML = "";
+        const atRoot = path.length <= 1;
+        ui.breadcrumbs.hidden = atRoot;
+        if (atRoot) return;
+        path.forEach((node, index) => {
+          if (index) {
+            const sep = document.createElement("span");
+            sep.className = "crumb-sep";
+            sep.textContent = "/";
+            ui.breadcrumbs.appendChild(sep);
+          }
+          const button = document.createElement("button");
+          button.className = "crumb";
+          button.type = "button";
+          button.textContent = node.name;
+          button.title = node.name;
+          button.addEventListener("click", () => setFocus(node.id));
+          ui.breadcrumbs.appendChild(button);
+        });
+      }
+
+      function placeCanvasControl(element, x, y) {
+        element.style.left = `${clamp(x, 24, cssWidth - 24)}px`;
+        element.style.top = `${clamp(y, 24, cssHeight - 24)}px`;
+      }
+
+      function updateCanvasActions() {
+        const editorOpen = workspace.classList.contains("inspector-open");
+        const node = findNode(selectedId);
+        if (!selectionVisible || editorOpen || !node) {
+          ui.canvasActions.hidden = true;
+          return;
+        }
+
+        const hit = hits.find(item => item.id === node.id);
+        const isCenter = node.id === focusId;
+        if (!hit && !isCenter) {
+          ui.canvasActions.hidden = true;
+          return;
+        }
+
+        ui.canvasActions.hidden = false;
+        ui.canvasActions.style.setProperty("--action-color", node.color);
+
+        if (hit) {
+          const mid = (hit.start + hit.end) / 2;
+          const radialSpan = hit.outer - hit.inner;
+          const openRadius = hit.inner + Math.min(24, radialSpan * .28);
+          const middleRadius = (hit.inner + hit.outer) / 2;
+          const addRadius = hit.outer;
+          const tangentOffset = Math.min(42, radialSpan * .48);
+
+          placeCanvasControl(ui.actionOpen, center.x + Math.cos(mid) * openRadius, center.y + Math.sin(mid) * openRadius);
+          placeCanvasControl(ui.actionAdd, center.x + Math.cos(mid) * addRadius, center.y + Math.sin(mid) * addRadius);
+          placeCanvasControl(
+            ui.actionMore,
+            center.x + Math.cos(mid) * middleRadius + Math.cos(mid + Math.PI / 2) * tangentOffset,
+            center.y + Math.sin(mid) * middleRadius + Math.sin(mid + Math.PI / 2) * tangentOffset
+          );
+          ui.actionOpen.hidden = false;
+          ui.actionOpen.style.setProperty("--arrow-angle", `${mid + Math.PI}rad`);
+
+          const editableProgress = !node.children.length;
+          ui.progressHandle.hidden = !editableProgress;
+          if (editableProgress) {
+            const progress = nodeProgress(node) / 100;
+            const progressRadius = hit.outer - radialSpan * progress;
+            placeCanvasControl(
+              ui.progressHandle,
+              center.x + Math.cos(mid) * progressRadius,
+              center.y + Math.sin(mid) * progressRadius
+            );
+            ui.progressHandle.setAttribute("aria-valuenow", String(Math.round(nodeProgress(node))));
+          }
+        } else {
+          const controlRadius = rootRadius + 24;
+          placeCanvasControl(ui.actionAdd, center.x + Math.cos(-Math.PI / 4) * controlRadius, center.y + Math.sin(-Math.PI / 4) * controlRadius);
+          placeCanvasControl(ui.actionMore, center.x + Math.cos(Math.PI / 4) * controlRadius, center.y + Math.sin(Math.PI / 4) * controlRadius);
+          ui.actionOpen.hidden = true;
+          ui.progressHandle.hidden = true;
+        }
+      }
+
+      function renderSubgoals(node) {
+        ui.subgoalsList.replaceChildren();
+        ui.subgoalsSection.hidden = !node.children.length;
+
+        node.children.forEach(child => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "subgoal-row";
+
+          const head = document.createElement("span");
+          head.className = "subgoal-head";
+
+          const dot = document.createElement("span");
+          dot.className = "subgoal-dot";
+          dot.style.background = child.color;
+
+          const name = document.createElement("span");
+          name.className = "subgoal-name";
+          name.textContent = child.name;
+
+          const value = document.createElement("span");
+          value.className = "subgoal-value";
+          value.textContent = `${Math.round(child.weight)}%`;
+
+          const track = document.createElement("span");
+          track.className = "subgoal-track";
+
+          const fill = document.createElement("span");
+          fill.className = "subgoal-fill";
+          fill.style.width = `${child.weight}%`;
+          fill.style.background = child.color;
+
+          head.append(dot, name, value);
+          track.append(fill);
+          button.append(head, track);
+          button.addEventListener("click", () => selectNode(child.id));
+          ui.subgoalsList.append(button);
+        });
+      }
+
+      function renderInspector() {
+        const node = findNode(selectedId) || findNode(focusId) || state.root;
+        selectedId = node.id;
+        const parent = findParent(node.id);
+        const progress = nodeProgress(node);
+
+        ui.selectionDot.style.background = node.color;
+        ui.selectionLevel.textContent = node === state.root ? "Центр" : `Рівень ${levelOf(node.id)}`;
+        ui.name.value = node.name;
+        const siblingCount = parent?.children.length || 0;
+        ui.importance.min = 1;
+        ui.importance.max = parent ? Math.max(1, 100 - (siblingCount - 1)) : 100;
+        ui.importance.value = Math.round(node.weight);
+        ui.importanceValue.textContent = node === state.root ? "100%" : `${Math.round(siblingShare(node))}%`;
+        ui.importance.disabled = !parent || siblingCount < 2;
+        ui.importanceField.hidden = !parent;
+        ui.progress.value = Math.round(progress);
+        ui.progressValue.textContent = `${Math.round(progress)}%`;
+        ui.progress.disabled = node.children.length > 0;
+        ui.progressNote.textContent = node.children.length ? "Розраховується з прогресу підсекторів." : "Заповнюється від зовнішнього краю до центру.";
+        ui.next.value = node.next;
+        ui.notes.value = node.notes;
+        renderSubgoals(node);
+
+        ui.parentField.hidden = !parent;
+        ui.parent.innerHTML = "";
+        if (parent) {
+          const blocked = descendants(node);
+          walk(state.root, candidate => {
+            if (blocked.has(candidate.id)) return;
+            const option = document.createElement("option");
+            option.value = candidate.id;
+            option.textContent = `${"— ".repeat(levelOf(candidate.id))}${candidate.name}`;
+            option.selected = candidate.id === parent.id;
+            ui.parent.appendChild(option);
+          });
+        }
+
+        ui.collapse.disabled = !node.children.length;
+        ui.collapse.hidden = !node.children.length;
+        ui.collapse.textContent = node.collapsed ? "Розгорнути" : "Згорнути";
+        ui.addChild.classList.toggle("full", !node.children.length);
+        ui.remove.disabled = node.id === state.root.id;
+      }
+
+      function selectNode(id) {
+        if (!findNode(id)) return;
+        selectedId = id;
+        selectionVisible = true;
+        tooltip.hidden = true;
+        renderInspector();
+        updateCanvasActions();
+        draw();
+      }
+
+      function setFocus(id) {
+        const node = findNode(id);
+        if (!node) return;
+        focusId = id;
+        selectedId = id;
+        selectionVisible = true;
+        tooltip.hidden = true;
+        renderInspector();
+        updateCanvasActions();
+        draw();
+      }
+
+      function addChild(parentId = selectedId) {
+        const parent = findNode(parentId) || findNode(focusId) || state.root;
+        parent.collapsed = false;
+        const child = {
+          id: uid("sector"),
+          name: "Новий сектор",
+          color: PALETTE[(parent.children.length + levelOf(parent.id)) % PALETTE.length],
+          weight: 100,
+          progress: 0,
+          next: "",
+          due: "",
+          notes: "",
+          collapsed: false,
+          children: []
+        };
+        addChildWithShare(parent, child);
+        selectedId = child.id;
+        selectionVisible = true;
+        commit();
+        setInspectorOpen(true);
+        setTimeout(() => { ui.name.focus(); ui.name.select(); }, 0);
+      }
+
+      function removeSelected() {
+        const node = findNode(selectedId);
+        const parent = node && findParent(node.id);
+        if (!node || !parent) return;
+        const message = node.children.length
+          ? `Видалити «${node.name}» разом з усіма підсекторами?`
+          : `Видалити «${node.name}»?`;
+        if (!window.confirm(message)) return;
+        parent.children = parent.children.filter(child => child.id !== node.id);
+        normalizeChildrenWeights(parent);
+        if (focusId === node.id || descendants(node).has(focusId)) focusId = parent.id;
+        selectedId = parent.id;
+        commit();
+        setInspectorOpen(false);
+        showToast("Сектор видалено");
+      }
+
+      function moveSelected(newParentId) {
+        const node = findNode(selectedId);
+        const oldParent = node && findParent(node.id);
+        const newParent = findNode(newParentId);
+        if (!node || !oldParent || !newParent || descendants(node).has(newParent.id)) return;
+        if (oldParent.id === newParent.id) return;
+        oldParent.children = oldParent.children.filter(child => child.id !== node.id);
+        normalizeChildrenWeights(oldParent);
+        addChildWithShare(newParent, node);
+        newParent.collapsed = false;
+        if (!pathTo(selectedId).some(item => item.id === focusId)) focusId = state.root.id;
+        commit();
+        showToast("Сектор переміщено");
+      }
+
+      function bindText(input, key) {
+        input.addEventListener("input", () => {
+          const node = findNode(selectedId);
+          if (!node) return;
+          node[key] = input.value;
+          scheduleSave();
+          updateCanvasActions();
+          draw();
+        });
+      }
+
+      bindText(ui.name, "name");
+      bindText(ui.next, "next");
+      bindText(ui.notes, "notes");
+
+      ui.parent.addEventListener("change", () => moveSelected(ui.parent.value));
+
+      ui.importance.addEventListener("input", () => {
+        const node = findNode(selectedId);
+        if (!node) return;
+        setSiblingImportance(node, Number(ui.importance.value));
+        ui.importance.value = Math.round(node.weight);
+        ui.importanceValue.textContent = `${Math.round(siblingShare(node))}%`;
+        scheduleSave();
+        updateCanvasActions();
+        draw();
+      });
+
+      ui.progress.addEventListener("input", () => {
+        const node = findNode(selectedId);
+        if (!node || node.children.length) return;
+        node.progress = Number(ui.progress.value);
+        ui.progressValue.textContent = `${node.progress}%`;
+        scheduleSave();
+        updateCanvasActions();
+        draw();
+      });
+
+      function updateProgressFromPointer(event) {
+        const node = findNode(progressDrag?.nodeId);
+        const hit = hits.find(item => item.id === progressDrag?.nodeId);
+        if (!node || node.children.length || !hit) return;
+        const rect = stage.getBoundingClientRect();
+        const radius = Math.hypot(event.clientX - rect.left - center.x, event.clientY - rect.top - center.y);
+        const progress = Math.round(clamp((hit.outer - radius) / (hit.outer - hit.inner) * 100, 0, 100));
+        node.progress = progress;
+        ui.progress.value = progress;
+        ui.progressValue.textContent = `${progress}%`;
+        ui.progressHandle.setAttribute("aria-valuenow", String(progress));
+        scheduleSave();
+        draw();
+      }
+
+      ui.progressHandle.addEventListener("pointerdown", event => {
+        const node = findNode(selectedId);
+        if (!node || node.children.length) return;
+        progressDrag = { nodeId: node.id, pointerId: event.pointerId };
+        ui.progressHandle.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      });
+
+      ui.progressHandle.addEventListener("pointermove", event => {
+        if (!progressDrag || event.pointerId !== progressDrag.pointerId) return;
+        updateProgressFromPointer(event);
+      });
+
+      ui.progressHandle.addEventListener("pointerup", event => {
+        if (!progressDrag || event.pointerId !== progressDrag.pointerId) return;
+        updateProgressFromPointer(event);
+        progressDrag = null;
+      });
+
+      ui.progressHandle.addEventListener("pointercancel", () => { progressDrag = null; });
+
+      ui.progressHandle.addEventListener("keydown", event => {
+        if (!["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].includes(event.key)) return;
+        const node = findNode(selectedId);
+        if (!node || node.children.length) return;
+        event.preventDefault();
+        const direction = event.key === "ArrowUp" || event.key === "ArrowRight" ? 1 : -1;
+        node.progress = clamp(node.progress + direction * (event.shiftKey ? 10 : 1), 0, 100);
+        ui.progress.value = node.progress;
+        ui.progressValue.textContent = `${node.progress}%`;
+        scheduleSave();
+        draw();
+      });
+
+      ui.actionOpen.addEventListener("click", () => setFocus(selectedId));
+      ui.actionAdd.addEventListener("click", () => addChild(selectedId));
+      ui.actionMore.addEventListener("click", () => {
+        renderInspector();
+        setInspectorOpen(true);
+      });
+      ui.addChild.addEventListener("click", () => addChild());
+      ui.remove.addEventListener("click", removeSelected);
+
+      ui.collapse.addEventListener("click", () => {
+        const node = findNode(selectedId);
+        if (!node || !node.children.length) return;
+        node.collapsed = !node.collapsed;
+        commit();
+      });
+
+      ui.closeInspector.addEventListener("click", () => {
+        setInspectorOpen(false);
+        if (!ui.actionMore.hidden) ui.actionMore.focus();
+      });
+
+      ui.export.addEventListener("click", () => {
+        draw();
+        const link = document.createElement("a");
+        link.download = `radial-map-${new Date().toISOString().slice(0, 10)}.png`;
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+        ui.export.closest("details")?.removeAttribute("open");
+        showToast("PNG експортовано");
+      });
+
+      ui.reset.addEventListener("click", () => {
+        if (!window.confirm("Відновити початковий приклад? Поточна карта буде замінена.")) return;
+        state = normalizeState(initialState());
+        focusId = state.root.id;
+        selectedId = state.root.id;
+        selectionVisible = false;
+        setInspectorOpen(false);
+        WorkspaceStore.save(state);
+        ui.reset.closest("details")?.removeAttribute("open");
+        renderInspector();
+        updateCanvasActions();
+        draw();
+        showToast("Приклад відновлено");
+      });
+
+      canvas.addEventListener("pointermove", event => {
+        const point = canvasPoint(event);
+        const hit = hitAt(point);
+        const id = hit?.id || null;
+        if (id !== hoverId) {
+          hoverId = id;
+          draw();
+        }
+        if (!hit || (selectionVisible && id === selectedId)) {
+          tooltip.hidden = true;
+          canvas.style.cursor = hit ? "pointer" : "default";
+          return;
+        }
+        const node = findNode(hit.id);
+        canvas.style.cursor = "pointer";
+        tooltip.innerHTML = `<strong>${escapeHtml(node.name)}</strong><span>${Math.round(nodeProgress(node))}%${node.id === focusId ? "" : ` · ${Math.round(siblingShare(node))}% простору`}</span>`;
+        tooltip.style.left = `${clamp(point.x + 14, 8, cssWidth - 228)}px`;
+        tooltip.style.top = `${clamp(point.y + 14, 8, cssHeight - 64)}px`;
+        tooltip.hidden = false;
+      });
+
+      canvas.addEventListener("pointerleave", () => {
+        hoverId = null;
+        tooltip.hidden = true;
+        canvas.style.cursor = "default";
+        draw();
+      });
+
+      canvas.addEventListener("click", event => {
+        const hit = hitAt(canvasPoint(event));
+        if (hit) selectNode(hit.id);
+        else {
+          setInspectorOpen(false);
+          selectedId = focusId;
+          selectionVisible = false;
+          renderInspector();
+          updateCanvasActions();
+          draw();
+        }
+      });
+
+      canvas.addEventListener("dblclick", event => {
+        const hit = hitAt(canvasPoint(event));
+        if (!hit) return;
+        if (hit.center) {
+          const parent = findParent(focusId);
+          if (parent) setFocus(parent.id);
+        } else {
+          setFocus(hit.id);
+        }
+      });
+
+      window.addEventListener("keydown", event => {
+        const editing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+        if (editing) return;
+        if (event.key.toLowerCase() === "n") { event.preventDefault(); addChild(); }
+        if ((event.key === "Delete" || event.key === "Backspace") && selectedId !== state.root.id) { event.preventDefault(); removeSelected(); }
+        if (event.key === "Enter") { event.preventDefault(); setFocus(selectedId); }
+        if (event.key === "Escape") {
+          if (workspace.classList.contains("inspector-open")) {
+            setInspectorOpen(false);
+            if (!ui.actionMore.hidden) ui.actionMore.focus();
+          } else if (selectionVisible) {
+            selectedId = focusId;
+            selectionVisible = false;
+            renderInspector();
+            updateCanvasActions();
+            draw();
+          } else {
+            const parent = findParent(focusId);
+            if (parent) setFocus(parent.id);
+          }
+        }
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+          event.preventDefault();
+          WorkspaceStore.save(state);
+          showToast("Карту збережено");
+        }
+      });
+
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>'"]/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", "\"": "&quot;" }[character]));
+      }
+
+      const observer = new ResizeObserver(resizeCanvas);
+      observer.observe(stage);
+      renderInspector();
+      updateCanvasActions();
+      resizeCanvas();
+    })();
+  </script>
+</body>
+</html>

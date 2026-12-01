@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ультра — просторова структура</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1d1d1f;
+      --muted: #86868b;
+      --line: rgba(29, 29, 31, .09);
+      --glass: rgba(255, 255, 255, .76);
+      --accent: #6e5ce6;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      color: var(--ink);
+      background: #fbfbfd;
+      font: 500 14px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input { font: inherit; }
+    button { border: 0; cursor: pointer; }
+    [hidden] { display: none !important; }
+
+    .app {
+      display: grid;
+      grid-template-rows: 44px minmax(0, 1fr);
+      width: 100%;
+      height: 100%;
+    }
+
+    .topbar {
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 5px 8px;
+      border-bottom: 1px solid rgba(29, 29, 31, .07);
+      background: rgba(255, 255, 255, .82);
+      backdrop-filter: blur(24px) saturate(180%);
+    }
+
+    .view-switch,
+    .camera-switch {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: rgba(118, 118, 128, .10);
+    }
+
+    .view-tab,
+    .camera-button {
+      min-height: 27px;
+      padding: 4px 10px;
+      border-radius: 7px;
+      color: #6e6e73;
+      background: transparent;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .view-tab.active,
+    .camera-button[aria-pressed="true"] {
+      color: var(--ink);
+      background: rgba(255, 255, 255, .96);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, .09);
+    }
+
+    .stage {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      isolation: isolate;
+      background:
+        radial-gradient(circle at 73% 49%, rgba(110, 92, 230, .055), transparent 31%),
+        radial-gradient(circle at 24% 54%, rgba(0, 173, 181, .035), transparent 34%),
+        linear-gradient(180deg, #fff 0%, #fbfbfd 100%);
+    }
+
+    .stage::after {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: linear-gradient(90deg, rgba(255,255,255,.62), transparent 22%, transparent 82%, rgba(255,255,255,.4));
+      content: "";
+      pointer-events: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: 0;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    canvas.dragging { cursor: grabbing; }
+
+    .hint {
+      position: absolute;
+      left: 12px;
+      bottom: 10px;
+      z-index: 4;
+      padding: 6px 9px;
+      border: 1px solid rgba(29,29,31,.06);
+      border-radius: 8px;
+      color: #8e8e93;
+      background: rgba(255,255,255,.72);
+      box-shadow: 0 6px 20px rgba(0,0,0,.035);
+      backdrop-filter: blur(18px);
+      font-size: 12px;
+      pointer-events: none;
+    }
+
+    .legend {
+      position: absolute;
+      right: 12px;
+      bottom: 10px;
+      z-index: 4;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: #8e8e93;
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .legend i { width: 16px; height: 3px; border-radius: 4px; background: rgba(110,92,230,.22); }
+    .legend span:last-child i { background: rgba(110,92,230,.72); }
+
+    .inspector {
+      position: absolute;
+      z-index: 10;
+      top: 14px;
+      right: 14px;
+      width: min(292px, calc(100vw - 28px));
+      padding: 13px;
+      border: 1px solid rgba(29,29,31,.09);
+      border-radius: 15px;
+      background: rgba(255,255,255,.84);
+      box-shadow: 0 18px 54px rgba(32, 32, 50, .10);
+      backdrop-filter: blur(28px) saturate(180%);
+    }
+
+    .inspector-head {
+      display: grid;
+      grid-template-columns: 10px minmax(0, 1fr) 26px;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .inspector-dot { width: 10px; height: 10px; border-radius: 4px; }
+    .inspector h2 {
+      overflow: hidden;
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: -.025em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .close {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      color: #6e6e73;
+      background: rgba(118,118,128,.12);
+    }
+
+    .status-line {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 9px 1px 11px;
+      color: #8e8e93;
+      font-size: 12px;
+    }
+
+    .status-line strong { color: #48484a; font-weight: 650; }
+
+    .control {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 5px 10px;
+      align-items: center;
+      margin-top: 10px;
+    }
+
+    .control label { color: #6e6e73; font-size: 12px; }
+    .control output { color: #48484a; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .control input { grid-column: 1 / -1; width: 100%; accent-color: var(--control-color, var(--accent)); }
+    .control input:disabled { opacity: .38; }
+
+    .next {
+      overflow: hidden;
+      margin: 11px 0 0;
+      color: #6e6e73;
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .empty {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      max-width: 260px;
+      transform: translate(-50%, -50%);
+      color: #86868b;
+      text-align: center;
+    }
+
+    @media (max-width: 760px) {
+      .view-tab, .camera-button { padding-inline: 7px; }
+      .camera-button[data-view="sequence"] { display: none; }
+      .hint, .legend { display: none; }
+      .inspector { top: auto; bottom: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <nav class="view-switch" aria-label="Режим відображення">
+        <a class="view-tab" href="index.html">Гілки</a>
+        <a class="view-tab" href="goalscape.html">Лобі</a>
+        <a class="view-tab" href="space.html">3D</a>
+        <a class="view-tab active" href="ultra.html" aria-current="page">Ультра</a>
+      </nav>
+
+      <div class="camera-switch" aria-label="Ракурс">
+        <button class="camera-button" type="button" data-view="structure" aria-pressed="true">Структура</button>
+        <button class="camera-button" type="button" data-view="present" aria-pressed="false">Зараз</button>
+        <button class="camera-button" type="button" data-view="sequence" aria-pressed="false">Послідовність</button>
+      </div>
+    </header>
+
+    <section class="stage" id="stage">
+      <canvas id="ultraCanvas" tabindex="0" aria-label="Просторова декомпозиція поточного стану"></canvas>
+      <div class="hint">Перетягніть, щоб обертати · колесо, щоб масштабувати · натисніть пластину</div>
+      <div class="legend" aria-hidden="true">
+        <span><i></i> структура</span>
+        <span><i></i> прогрес</span>
+      </div>
+
+      <aside class="inspector" id="inspector" hidden>
+        <div class="inspector-head">
+          <span class="inspector-dot" id="inspectorDot"></span>
+          <h2 id="inspectorName"></h2>
+          <button class="close" id="inspectorClose" type="button" aria-label="Закрити">×</button>
+        </div>
+        <div class="status-line">
+          <span id="inspectorPath">Мій простір</span>
+          <strong id="inspectorState">відкрита</strong>
+        </div>
+        <div class="control" id="importanceControl">
+          <label for="importanceRange">Важливість</label>
+          <output id="importanceValue">0%</output>
+          <input id="importanceRange" type="range" min="1" max="95" step="1" />
+        </div>
+        <div class="control" id="progressControl">
+          <label for="progressRange">Прогрес</label>
+          <output id="progressValue">0%</output>
+          <input id="progressRange" type="range" min="0" max="100" step="1" />
+        </div>
+        <p class="next" id="inspectorNext"></p>
+      </aside>
+
+      <div class="empty" id="empty" hidden>Додайте сутності в Лобі — вони з’являться тут як єдина просторова структура.</div>
+    </section>
+  </main>
+
+  <script src="workspace-store.js"></script>
+  <script>
+    (async () => {
+      "use strict";
+
+      const TAU = Math.PI * 2;
+      const canvas = document.getElementById("ultraCanvas");
+      const ctx = canvas.getContext("2d");
+      const stage = document.getElementById("stage");
+      const empty = document.getElementById("empty");
+      const inspector = document.getElementById("inspector");
+      const cameraButtons = [...document.querySelectorAll(".camera-button")];
+
+      const fallbackRoot = {
+        id: "root",
+        name: "Мій простір",
+        color: "#46566f",
+        weight: 100,
+        children: [
+          {
+            id: "digital",
+            name: "Цифрові продукти",
+            color: "#7357e8",
+            weight: 34,
+            progress: 33,
+            next: "Обрати наступний реліз",
+            children: [
+              { id: "workspace", name: "Персональний простір", color: "#7357e8", weight: 58, progress: 46, children: [] },
+              { id: "ai-tool", name: "AI-інструмент", color: "#8e6bef", weight: 42, progress: 22, children: [] }
+            ]
+          },
+          {
+            id: "opportunities",
+            name: "Нові можливості",
+            color: "#13ad9f",
+            weight: 24,
+            progress: 28,
+            children: [
+              { id: "partnership", name: "Партнерство", color: "#13ad9f", weight: 54, progress: 34, children: [] },
+              { id: "market", name: "Новий ринок", color: "#39bcae", weight: 46, progress: 18, children: [] }
+            ]
+          },
+          {
+            id: "growth",
+            name: "Професійний розвиток",
+            color: "#3e8fe6",
+            weight: 25,
+            progress: 41,
+            children: [
+              { id: "systems", name: "Системне мислення", color: "#3e8fe6", weight: 57, progress: 52, children: [] },
+              { id: "design", name: "Product design", color: "#65a7ef", weight: 43, progress: 27, children: [] }
+            ]
+          },
+          {
+            id: "creative",
+            name: "Творчість",
+            color: "#ee6683",
+            weight: 17,
+            progress: 37,
+            children: [
+              { id: "concepts", name: "Візуальні концепції", color: "#ee6683", weight: 100, progress: 37, children: [] }
+            ]
+          }
+        ]
+      };
+
+      let workspace = await WorkspaceStore.load({ fallbackRoot, duration: 12, timelineLabel: "Мій простір" });
+      let branchState = WorkspaceStore.toBranchState(workspace);
+      let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+      let layout = [];
+      let itemById = new Map();
+      let parentById = new Map();
+      let nodeById = new Map();
+      let drawHits = [];
+      let selectedId = null;
+      let hoveredId = null;
+      let cssWidth = 1;
+      let cssHeight = 1;
+      let dpr = 1;
+      let pointer = null;
+      let pointerMoved = false;
+      let saveTimer = null;
+
+      const camera = {
+        yaw: .82,
+        pitch: .12,
+        roll: -.06,
+        zoom: 1.08,
+        targetYaw: .82,
+        targetPitch: .12,
+        targetRoll: -.06,
+        targetZoom: 1.08
+      };
+
+      const presets = {
+        structure: { yaw: .82, pitch: .12, roll: -.06, zoom: 1.08 },
+        present: { yaw: .06, pitch: .02, roll: 0, zoom: 1.34 },
+        sequence: { yaw: 1.5, pitch: .08, roll: -.03, zoom: .98 }
+      };
+
+      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+      function lerp(a, b, t) { return a + (b - a) * t; }
+      function smooth(t) { return t * t * (3 - 2 * t); }
+
+      function rgb(hex) {
+        const safe = /^#[0-9a-f]{6}$/i.test(hex || "") ? hex.slice(1) : "6e5ce6";
+        return {
+          r: parseInt(safe.slice(0, 2), 16),
+          g: parseInt(safe.slice(2, 4), 16),
+          b: parseInt(safe.slice(4, 6), 16)
+        };
+      }
+
+      function rgba(hex, alpha) {
+        const color = rgb(hex);
+        return `rgba(${color.r},${color.g},${color.b},${alpha})`;
+      }
+
+      function mix(hex, amount) {
+        const color = rgb(hex);
+        const target = amount >= 0 ? 255 : 0;
+        const strength = Math.abs(amount);
+        const channel = value => Math.round(value + (target - value) * strength);
+        const toHex = value => channel(value).toString(16).padStart(2, "0");
+        return `#${toHex(color.r)}${toHex(color.g)}${toHex(color.b)}`;
+      }
+
+      function walk(node, callback, parent = null, depth = 0) {
+        callback(node, parent, depth);
+        node.children.forEach(child => walk(child, callback, node, depth + 1));
+      }
+
+      function treeDepth(node) {
+        return node.children.length ? 1 + Math.max(...node.children.map(treeDepth)) : 0;
+      }
+
+      function nodeProgress(node) {
+        if (!node.children.length) return clamp(Number(node.progress) || 0, 0, 100);
+        const total = node.children.reduce((sum, child) => sum + Math.max(.001, child.weight), 0) || 1;
+        return node.children.reduce((sum, child) => sum + nodeProgress(child) * Math.max(.001, child.weight), 0) / total;
+      }
+
+      function rebuildLayout() {
+        layout = [];
+        itemById = new Map();
+        parentById = new Map();
+        nodeById = new Map();
+        const maxDepth = Math.max(1, treeDepth(workspace.root));
+
+        walk(workspace.root, (node, parent) => {
+          nodeById.set(node.id, node);
+          if (parent) parentById.set(node.id, parent);
+        });
+
+        function place(parent, start, end, depth, parentItem = null) {
+          const children = parent.children || [];
+          const total = children.reduce((sum, child) => sum + Math.max(.001, Number(child.weight) || 1), 0) || 1;
+          let cursor = start;
+
+          children.forEach((node, index) => {
+            const rawEnd = index === children.length - 1
+              ? end
+              : cursor + (end - start) * Math.max(.001, Number(node.weight) || 1) / total;
+            const span = rawEnd - cursor;
+            const gap = Math.min(.035, span * .07);
+            const depthPosition = .18 + depth * (.60 / Math.max(1.7, maxDepth + .25));
+            const parentSplit = parentItem ? parentItem.split : .035;
+            const split = node.children.length
+              ? clamp(Math.max(parentSplit + .12, depthPosition), .18, .82)
+              : 1;
+            const branch = branchById.get(node.id);
+            const completed = !node.children.length && branch?.end != null;
+            const item = {
+              node,
+              parentItem,
+              depth,
+              a0: cursor + gap,
+              a1: rawEnd - gap,
+              start: parentSplit,
+              split,
+              end: completed ? Math.max(parentSplit + .12, .82) : split,
+              completed,
+              r0: parentItem ? parentItem.radius : 24,
+              radius: 63 + depth * 53,
+              phase: ((index + 1) * 1.71 + depth * .83) % TAU
+            };
+
+            if (!node.children.length && !completed) item.end = 1;
+            if (node.children.length) item.end = split;
+            layout.push(item);
+            itemById.set(node.id, item);
+            place(node, cursor, rawEnd, depth + 1, item);
+            cursor = rawEnd;
+          });
+        }
+
+        place(workspace.root, -Math.PI * .92, Math.PI * 1.08, 1);
+        empty.hidden = layout.length > 0;
+      }
+
+      rebuildLayout();
+
+      function relatedIds(id) {
+        if (!id) return null;
+        const ids = new Set([id]);
+        let parent = parentById.get(id);
+        while (parent && parent.id !== workspace.root.id) {
+          ids.add(parent.id);
+          parent = parentById.get(parent.id);
+        }
+        const selected = nodeById.get(id);
+        if (selected) walk(selected, node => ids.add(node.id));
+        return ids;
+      }
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        cssWidth = Math.max(1, rect.width);
+        cssHeight = Math.max(1, rect.height);
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+        canvas.width = Math.round(cssWidth * dpr);
+        canvas.height = Math.round(cssHeight * dpr);
+        canvas.style.width = `${cssWidth}px`;
+        canvas.style.height = `${cssHeight}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function transform(point) {
+        const length = 760;
+        let x = point.x;
+        let y = point.y;
+        let z = point.z - length * .53;
+
+        const cr = Math.cos(camera.roll);
+        const sr = Math.sin(camera.roll);
+        const xr = x * cr - y * sr;
+        const yr = x * sr + y * cr;
+        x = xr;
+        y = yr;
+
+        const cy = Math.cos(camera.yaw);
+        const sy = Math.sin(camera.yaw);
+        const x1 = x * cy + z * sy;
+        const z1 = -x * sy + z * cy;
+
+        const cp = Math.cos(camera.pitch);
+        const sp = Math.sin(camera.pitch);
+        const y2 = y * cp - z1 * sp;
+        const z2 = y * sp + z1 * cp;
+        return { x: x1, y: y2, z: z2 };
+      }
+
+      function project(point) {
+        const transformed = transform(point);
+        const distance = 1150;
+        const perspective = distance / Math.max(360, distance + transformed.z);
+        const scale = perspective * camera.zoom;
+        return {
+          x: cssWidth * .5 + transformed.x * scale,
+          y: cssHeight * .51 + transformed.y * scale,
+          depth: transformed.z,
+          scale
+        };
+      }
+
+      function pointOnPlate(item, t, u, inward = 0) {
+        const travel = Math.max(.001, item.end - item.start);
+        const morphDuration = Math.min(.72, .11 / travel);
+        const morph = smooth(clamp(t / morphDuration, 0, 1));
+        const wave = Math.sin(Math.PI * t);
+        const angle = lerp(item.a0, item.a1, u) + Math.sin(item.phase) * .045 * wave;
+        const span = item.a1 - item.a0;
+        const bow = Math.sin(Math.PI * u) * Math.min(16, 5 + span * 14) * morph;
+        const radius = lerp(item.r0, item.radius, morph) + bow + Math.cos(item.phase) * 5 * wave - inward;
+        return {
+          x: Math.cos(angle) * radius,
+          y: Math.sin(angle) * radius,
+          z: lerp(item.start, item.end, t) * 760
+        };
+      }
+
+      function plateCells(item, related) {
+        const cells = [];
+        const span = Math.max(.03, item.a1 - item.a0);
+        const tSteps = clamp(Math.ceil((item.end - item.start) * 30), 5, 20);
+        const uSteps = clamp(Math.ceil(span / .16), 2, 9);
+        const progress = nodeProgress(item.node) / 100;
+        const focused = !related || related.has(item.node.id);
+        const selected = selectedId === item.node.id;
+        const hovered = hoveredId === item.node.id;
+
+        for (let ti = 0; ti < tSteps; ti++) {
+          const t0 = ti / tSteps;
+          const t1 = (ti + 1) / tSteps;
+          for (let ui = 0; ui < uSteps; ui++) {
+            const u0 = ui / uSteps;
+            const u1 = (ui + 1) / uSteps;
+            const world = [
+              pointOnPlate(item, t0, u0),
+              pointOnPlate(item, t0, u1),
+              pointOnPlate(item, t1, u1),
+              pointOnPlate(item, t1, u0)
+            ];
+            const points = world.map(project);
+            const avgDepth = points.reduce((sum, point) => sum + point.depth, 0) / points.length;
+            const progressed = (u0 + u1) / 2 <= progress;
+            let alpha = focused ? .31 : .055;
+            if (progressed) alpha = focused ? .68 : .10;
+            if (selected) alpha += .14;
+            if (hovered) alpha += .08;
+            if (item.completed) alpha *= .55 + .45 * (1 - (t0 + t1) / 2);
+            const light = .12 + Math.max(-.04, Math.sin((u0 + u1) * Math.PI) * .07);
+            cells.push({
+              id: item.node.id,
+              points,
+              depth: avgDepth,
+              fill: progressed ? rgba(item.node.color, clamp(alpha, 0, .88)) : rgba(mix(item.node.color, light), clamp(alpha, 0, .58)),
+              selected: selected || hovered
+            });
+          }
+        }
+        return cells;
+      }
+
+      function pathFrom(points) {
+        const path = new Path2D();
+        path.moveTo(points[0].x, points[0].y);
+        points.slice(1).forEach(point => path.lineTo(point.x, point.y));
+        path.closePath();
+        return path;
+      }
+
+      function drawCells(cells) {
+        cells.sort((a, b) => b.depth - a.depth);
+        drawHits = [];
+        cells.forEach(cell => {
+          const path = pathFrom(cell.points);
+          ctx.fillStyle = cell.fill;
+          ctx.fill(path);
+          drawHits.push({ id: cell.id, path, depth: cell.depth });
+        });
+      }
+
+      function drawEdge(item, u, alpha, width = 1) {
+        const steps = 24;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const point = project(pointOnPlate(item, i / steps, u));
+          if (i === 0) ctx.moveTo(point.x, point.y);
+          else ctx.lineTo(point.x, point.y);
+        }
+        ctx.strokeStyle = rgba(item.node.color, alpha);
+        ctx.lineWidth = width;
+        ctx.stroke();
+      }
+
+      function drawStructureEdges(related) {
+        layout
+          .slice()
+          .sort((a, b) => transform(pointOnPlate(b, .5, .5)).z - transform(pointOnPlate(a, .5, .5)).z)
+          .forEach(item => {
+            const focused = !related || related.has(item.node.id);
+            drawEdge(item, 0, focused ? .44 : .07, selectedId === item.node.id ? 2 : 1);
+            drawEdge(item, 1, focused ? .34 : .055, selectedId === item.node.id ? 2 : 1);
+          });
+      }
+
+      function projectedRing(z, radius, samples = 84) {
+        const points = [];
+        for (let i = 0; i <= samples; i++) {
+          const angle = TAU * i / samples;
+          points.push(project({ x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, z }));
+        }
+        return points;
+      }
+
+      function strokePoints(points) {
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        points.slice(1).forEach(point => ctx.lineTo(point.x, point.y));
+        ctx.stroke();
+      }
+
+      function pill(x, y, text, options = {}) {
+        ctx.save();
+        ctx.font = `${options.weight || 650} ${options.size || 12}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        const width = ctx.measureText(text).width + (options.padding || 16);
+        const height = options.height || 25;
+        ctx.shadowColor = "rgba(25,25,40,.08)";
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = options.background || "rgba(255,255,255,.84)";
+        ctx.beginPath();
+        ctx.roundRect(x - width / 2, y - height / 2, width, height, height / 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = options.stroke || "rgba(29,29,31,.07)";
+        ctx.stroke();
+        ctx.fillStyle = options.color || "#48484a";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, x, y + .5);
+        ctx.restore();
+      }
+
+      function drawPresentRing() {
+        const maxRadius = layout.reduce((max, item) => Math.max(max, item.radius), 120) + 35;
+        const points = projectedRing(760, maxRadius);
+        ctx.save();
+        ctx.shadowColor = "rgba(110,92,230,.24)";
+        ctx.shadowBlur = 18;
+        ctx.strokeStyle = "rgba(110,92,230,.23)";
+        ctx.lineWidth = 2;
+        strokePoints(points);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "rgba(255,255,255,.86)";
+        ctx.lineWidth = 1;
+        strokePoints(projectedRing(760, maxRadius - 5));
+        ctx.restore();
+
+        const rightmost = points.reduce((best, point) => point.x > best.x ? point : best, points[0]);
+        pill(clamp(rightmost.x - 26, 58, cssWidth - 58), clamp(rightmost.y - 36, 34, cssHeight - 34), "Зараз", {
+          color: "#4d3bc5",
+          background: "rgba(248,246,255,.9)",
+          stroke: "rgba(110,92,230,.18)",
+          weight: 700
+        });
+      }
+
+      function drawPast() {
+        const point = project({ x: 0, y: 0, z: 0 });
+        ctx.save();
+        ctx.fillStyle = "rgba(134,134,139,.68)";
+        ctx.font = "600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("минуле", point.x - 4, point.y + 24);
+        ctx.restore();
+      }
+
+      function labelCandidates() {
+        if (selectedId) {
+          const ids = relatedIds(selectedId);
+          return layout.filter(item => ids.has(item.node.id) && (item.node.id === selectedId || item.depth === 1 || !item.node.children.length));
+        }
+        return layout.filter(item => item.depth === 1 || item.node.id === hoveredId);
+      }
+
+      function drawLabels() {
+        const labels = labelCandidates()
+          .map(item => ({
+            item,
+            point: project(pointOnPlate(item, item.node.children.length ? .62 : .78, .5)),
+            depth: transform(pointOnPlate(item, .68, .5)).z
+          }))
+          .sort((a, b) => b.depth - a.depth);
+
+        labels.forEach(({ item, point }) => {
+          const text = item.node.name.length > 24 ? `${item.node.name.slice(0, 23)}…` : item.node.name;
+          const emphasized = item.node.id === selectedId || item.node.id === hoveredId;
+          ctx.save();
+          ctx.font = `${emphasized ? 700 : 650} ${emphasized ? 13 : 12}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = "rgba(255,255,255,.88)";
+          ctx.lineWidth = 4;
+          ctx.strokeText(text, point.x, point.y);
+          ctx.fillStyle = emphasized ? item.node.color : "rgba(29,29,31,.82)";
+          ctx.fillText(text, point.x, point.y);
+          ctx.restore();
+        });
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, cssWidth, cssHeight);
+        if (!layout.length) return;
+        const related = relatedIds(selectedId || hoveredId);
+        const cells = layout.flatMap(item => plateCells(item, related));
+        drawCells(cells);
+        drawStructureEdges(related);
+        drawPresentRing();
+        drawPast();
+        drawLabels();
+      }
+
+      function hitAt(x, y) {
+        for (let i = drawHits.length - 1; i >= 0; i--) {
+          if (ctx.isPointInPath(drawHits[i].path, x, y)) return drawHits[i].id;
+        }
+        return null;
+      }
+
+      function pathFor(node) {
+        const names = [];
+        let current = node;
+        while (current && current.id !== workspace.root.id) {
+          names.unshift(current.name);
+          current = parentById.get(current.id);
+        }
+        names.unshift(workspace.root.name);
+        return names.length > 2 ? `${names[0]} · ${names[names.length - 2]}` : names[0];
+      }
+
+      function updateInspector() {
+        const node = nodeById.get(selectedId);
+        inspector.hidden = !node;
+        if (!node) return;
+        const parent = parentById.get(node.id);
+        const branch = branchById.get(node.id);
+        const progress = Math.round(nodeProgress(node));
+        document.getElementById("inspectorDot").style.background = node.color;
+        document.getElementById("inspectorName").textContent = node.name;
+        document.getElementById("inspectorPath").textContent = pathFor(node);
+        document.getElementById("inspectorState").textContent = branch?.end == null ? "відкрита" : "завершена";
+        document.getElementById("inspectorNext").textContent = node.next ? `Далі: ${node.next}` : "";
+        document.getElementById("inspectorNext").hidden = !node.next;
+
+        const importance = Math.round(node.weight || 0);
+        const importanceRange = document.getElementById("importanceRange");
+        importanceRange.value = importance;
+        importanceRange.disabled = !parent || parent.children.length < 2;
+        importanceRange.style.setProperty("--control-color", node.color);
+        document.getElementById("importanceValue").value = `${importance}%`;
+
+        const progressRange = document.getElementById("progressRange");
+        progressRange.value = progress;
+        progressRange.disabled = node.children.length > 0;
+        progressRange.style.setProperty("--control-color", node.color);
+        document.getElementById("progressValue").value = `${progress}%`;
+      }
+
+      function scheduleSave() {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(async () => {
+          workspace = await WorkspaceStore.save(workspace);
+          branchState = WorkspaceStore.toBranchState(workspace);
+          branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+        }, 160);
+      }
+
+      function setImportance(node, nextValue) {
+        const parent = parentById.get(node.id);
+        if (!parent || parent.children.length < 2) return;
+        const siblings = parent.children.filter(child => child.id !== node.id);
+        const value = clamp(nextValue, 1, 95);
+        const remaining = 100 - value;
+        const total = siblings.reduce((sum, sibling) => sum + Math.max(.001, sibling.weight), 0) || siblings.length;
+        node.weight = value;
+        siblings.forEach(sibling => { sibling.weight = Math.max(.001, sibling.weight) / total * remaining; });
+        rebuildLayout();
+        scheduleSave();
+      }
+
+      function activatePreset(name) {
+        const preset = presets[name];
+        camera.targetYaw = preset.yaw;
+        camera.targetPitch = preset.pitch;
+        camera.targetRoll = preset.roll;
+        camera.targetZoom = preset.zoom;
+        cameraButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.view === name)));
+      }
+
+      cameraButtons.forEach(button => button.addEventListener("click", () => activatePreset(button.dataset.view)));
+      document.getElementById("inspectorClose").addEventListener("click", () => {
+        selectedId = null;
+        updateInspector();
+      });
+
+      document.getElementById("importanceRange").addEventListener("input", event => {
+        const node = nodeById.get(selectedId);
+        if (!node) return;
+        document.getElementById("importanceValue").value = `${Math.round(event.target.value)}%`;
+        setImportance(node, Number(event.target.value));
+      });
+
+      document.getElementById("progressRange").addEventListener("input", event => {
+        const node = nodeById.get(selectedId);
+        if (!node || node.children.length) return;
+        node.progress = clamp(Number(event.target.value), 0, 100);
+        document.getElementById("progressValue").value = `${Math.round(node.progress)}%`;
+        scheduleSave();
+      });
+
+      canvas.addEventListener("pointerdown", event => {
+        pointer = {
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          yaw: camera.yaw,
+          pitch: camera.pitch,
+          roll: camera.roll
+        };
+        pointerMoved = false;
+        canvas.setPointerCapture(event.pointerId);
+        canvas.classList.add("dragging");
+      });
+
+      canvas.addEventListener("pointermove", event => {
+        const rect = canvas.getBoundingClientRect();
+        if (pointer && pointer.id === event.pointerId) {
+          const dx = event.clientX - pointer.x;
+          const dy = event.clientY - pointer.y;
+          if (Math.hypot(dx, dy) > 3) pointerMoved = true;
+          if (event.shiftKey) {
+            camera.roll = camera.targetRoll = clamp(pointer.roll + dx * .005, -Math.PI, Math.PI);
+          } else {
+            camera.yaw = camera.targetYaw = clamp(pointer.yaw - dx * .0055, -.12, 1.66);
+            camera.pitch = camera.targetPitch = clamp(pointer.pitch + dy * .0042, -.42, .42);
+          }
+          cameraButtons.forEach(button => button.setAttribute("aria-pressed", "false"));
+          return;
+        }
+        const id = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+        if (id !== hoveredId) hoveredId = id;
+        canvas.style.cursor = hoveredId ? "pointer" : "grab";
+      });
+
+      canvas.addEventListener("pointerup", event => {
+        if (!pointer || pointer.id !== event.pointerId) return;
+        if (!pointerMoved) {
+          const rect = canvas.getBoundingClientRect();
+          selectedId = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+          updateInspector();
+        }
+        pointer = null;
+        canvas.classList.remove("dragging");
+      });
+
+      canvas.addEventListener("pointercancel", () => {
+        pointer = null;
+        canvas.classList.remove("dragging");
+      });
+      canvas.addEventListener("pointerleave", () => { if (!pointer) hoveredId = null; });
+      canvas.addEventListener("wheel", event => {
+        event.preventDefault();
+        camera.targetZoom = clamp(camera.targetZoom * (event.deltaY > 0 ? .92 : 1.08), .55, 1.65);
+      }, { passive: false });
+      canvas.addEventListener("dblclick", () => activatePreset("structure"));
+      canvas.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+          selectedId = null;
+          updateInspector();
+        }
+        if (event.key === "1") activatePreset("structure");
+        if (event.key === "2") activatePreset("present");
+        if (event.key === "3") activatePreset("sequence");
+      });
+
+      function tick() {
+        camera.yaw += (camera.targetYaw - camera.yaw) * .12;
+        camera.pitch += (camera.targetPitch - camera.pitch) * .12;
+        camera.roll += (camera.targetRoll - camera.roll) * .12;
+        camera.zoom += (camera.targetZoom - camera.zoom) * .12;
+        draw();
+        requestAnimationFrame(tick);
+      }
+
+      new ResizeObserver(resize).observe(stage);
+      resize();
+      tick();
+    })();
+  </script>
+</body>
+</html>

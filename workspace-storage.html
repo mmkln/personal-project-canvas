@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <title>Workspace storage</title>
+</head>
+<body>
+  <script>
+    (() => {
+      "use strict";
+      const SCOPE = "personal-workspace-storage";
+
+      window.addEventListener("message", event => {
+        const message = event.data;
+        if (!message || message.scope !== SCOPE || !message.id) return;
+
+        try {
+          let value = null;
+          if (message.action === "get") {
+            value = localStorage.getItem(message.payload.key);
+          } else if (message.action === "set") {
+            localStorage.setItem(message.payload.key, message.payload.value);
+            value = true;
+          } else {
+            throw new Error("Unsupported storage action");
+          }
+          event.source.postMessage({ scope: SCOPE, id: message.id, value }, "*");
+        } catch (error) {
+          event.source.postMessage({ scope: SCOPE, id: message.id, error: error.message }, "*");
+        }
+      });
+
+      parent.postMessage({ scope: SCOPE, type: "ready" }, "*");
+    })();
+  </script>
+</body>
+</html>
