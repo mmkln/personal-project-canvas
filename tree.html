@@ -236,7 +236,7 @@
     <section class="stage" id="stage">
       <canvas id="treeCanvas" tabindex="0" aria-label="Кругове дерево декомпозиції"></canvas>
       <div class="hint">Перетягніть, щоб обертати · колесо, щоб масштабувати · натисніть картку</div>
-      <div class="legend">Розмір карток не залежить від важливості</div>
+      <div class="legend">Глибина структури — від центру назовні</div>
 
       <aside class="inspector" id="inspector" hidden>
         <div class="inspector-head">
@@ -292,6 +292,7 @@
       let centerX = 0;
       let centerY = 0;
       let maxRadius = 200;
+      let compactLayout = false;
       let rotation = -.06;
       let targetRotation = -.06;
       let zoom = 1;
@@ -372,11 +373,18 @@
         place(workspace.root, -Math.PI / 2, -Math.PI / 2 + TAU, 1);
 
         const minDimension = Math.min(cssWidth, cssHeight);
-        maxRadius = Math.max(150, Math.min(390, minDimension / 2 - 76));
+        compactLayout = minDimension < 560;
+        const outerCardWidth = compactLayout ? 86 : 122;
+        maxRadius = Math.max(142, Math.min(390, minDimension / 2 - outerCardWidth / 2 - (compactLayout ? 8 : 16)));
         layout.forEach(item => {
-          item.radius = maxRadius * item.depth / depthCount;
-          item.cardWidth = clamp(136 - item.depth * 7, 104, 132);
-          item.cardHeight = item.depth === 1 ? 40 : 36;
+          const depthRatio = compactLayout && depthCount === 2 && item.depth === 1
+            ? .62
+            : item.depth / depthCount;
+          item.radius = maxRadius * depthRatio;
+          item.cardWidth = compactLayout
+            ? clamp(94 - item.depth * 4, 84, 90)
+            : clamp(140 - item.depth * 8, 108, 132);
+          item.cardHeight = compactLayout ? 32 : item.depth === 1 ? 40 : 36;
         });
 
         empty.hidden = layout.length > 0;
@@ -393,7 +401,7 @@
         canvas.style.height = `${cssHeight}px`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         centerX = cssWidth * .5;
-        centerY = cssHeight * .51;
+        centerY = cssHeight * .50;
         rebuildLayout();
         draw();
       }
@@ -424,9 +432,9 @@
 
       function drawGuideRings(depthCount) {
         ctx.save();
-        ctx.strokeStyle = "rgba(29,29,31,.07)";
+        ctx.strokeStyle = "rgba(29,29,31,.045)";
         ctx.lineWidth = 1;
-        ctx.setLineDash([3, 5]);
+        ctx.setLineDash([2, 8]);
         for (let depth = 1; depth <= depthCount; depth++) {
           const radius = maxRadius * depth / depthCount * zoom;
           ctx.beginPath();
@@ -437,21 +445,42 @@
         ctx.restore();
       }
 
+      function polarPoint(angle, radius) {
+        return {
+          x: centerX + Math.cos(angle) * radius * zoom,
+          y: centerY + Math.sin(angle) * radius * zoom
+        };
+      }
+
+      function cardEdgeDistance(item, directionAngle) {
+        const halfWidth = item.cardWidth / 2;
+        const halfHeight = item.cardHeight / 2;
+        const cos = Math.cos(directionAngle);
+        const sin = Math.sin(directionAngle);
+        return 1 / Math.sqrt((cos * cos) / (halfWidth * halfWidth) + (sin * sin) / (halfHeight * halfHeight));
+      }
+
       function drawConnector(item, related) {
         const child = screenPoint(item);
-        const parent = item.parentItem ? screenPoint(item.parentItem) : rootPoint();
         const focused = !related || related.has(item.node.id);
         const selected = selectedId === item.node.id;
-        const deltaX = child.x - parent.x;
-        const deltaY = child.y - parent.y;
-        const distance = Math.max(1, Math.hypot(deltaX, deltaY));
-        const ux = deltaX / distance;
-        const uy = deltaY / distance;
-        const parentOffset = item.parentItem ? item.parentItem.cardWidth * .30 : 58;
-        const childOffset = item.cardWidth * .32;
-        const start = { x: parent.x + ux * parentOffset, y: parent.y + uy * parentOffset };
-        const end = { x: child.x - ux * childOffset, y: child.y - uy * childOffset };
-        const bend = distance * .38;
+        const childAngle = item.angle + rotation;
+        const childEdge = cardEdgeDistance(item, childAngle);
+        const end = polarPoint(childAngle, Math.max(0, item.radius - childEdge / zoom - 2));
+        let start = rootPoint();
+        let trunkEnd;
+
+        if (item.parentItem) {
+          const parentAngle = item.parentItem.angle + rotation;
+          const parentEdge = cardEdgeDistance(item.parentItem, parentAngle);
+          const gap = item.radius - item.parentItem.radius;
+          start = polarPoint(parentAngle, item.parentItem.radius + parentEdge / zoom + 2);
+          trunkEnd = polarPoint(parentAngle, item.parentItem.radius + gap * .42);
+        } else {
+          trunkEnd = polarPoint(childAngle, item.radius * .34);
+        }
+
+        const turnIn = polarPoint(childAngle, item.radius - Math.max(18, (item.radius - (item.parentItem?.radius || 0)) * .24));
 
         ctx.save();
         ctx.strokeStyle = rgba(item.node.color, focused ? (selected ? .94 : .48) : .08);
@@ -463,14 +492,8 @@
         }
         ctx.beginPath();
         ctx.moveTo(start.x, start.y);
-        ctx.bezierCurveTo(
-          start.x + ux * bend,
-          start.y + uy * bend,
-          end.x - ux * bend * .55,
-          end.y - uy * bend * .55,
-          end.x,
-          end.y
-        );
+        ctx.lineTo(trunkEnd.x, trunkEnd.y);
+        ctx.bezierCurveTo(trunkEnd.x, trunkEnd.y, turnIn.x, turnIn.y, end.x, end.y);
         ctx.stroke();
         ctx.restore();
       }
@@ -525,7 +548,8 @@
         ctx.stroke();
 
         ctx.fillStyle = focused ? (selected || hovered ? item.node.color : "#363638") : "rgba(54,54,56,.25)";
-        ctx.font = `${selected || hovered ? 700 : 650} ${item.depth === 1 ? 12 : 11}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        const fontSize = compactLayout ? 10 : item.depth === 1 ? 12 : 11;
+        ctx.font = `${selected || hovered ? 700 : 650} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillText(shortName(item.node.name), point.x - width / 2 + 30, point.y + .5, width - 37);
@@ -541,34 +565,13 @@
       }
 
       function drawRoot() {
-        const progress = nodeProgress(workspace.root) / 100;
-        const radius = 65;
         ctx.save();
-        ctx.shadowColor = "rgba(42,52,72,.16)";
-        ctx.shadowBlur = 22;
-        ctx.shadowOffsetY = 8;
+        ctx.shadowColor = "rgba(42,52,72,.18)";
+        ctx.shadowBlur = 10;
         ctx.fillStyle = workspace.root.color;
         ctx.beginPath();
-        ctx.arc(centerX, centerY, radius, 0, TAU);
+        ctx.arc(centerX, centerY, compactLayout ? 5 : 6, 0, TAU);
         ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.shadowOffsetY = 0;
-        ctx.strokeStyle = "rgba(255,255,255,.86)";
-        ctx.lineWidth = 4;
-        ctx.stroke();
-        ctx.strokeStyle = "rgba(255,255,255,.28)";
-        ctx.lineWidth = 5;
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, radius - 7, -Math.PI / 2, -Math.PI / 2 + TAU * progress);
-        ctx.stroke();
-        ctx.fillStyle = "#fff";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.font = "700 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-        ctx.fillText(workspace.root.name.length > 18 ? `${workspace.root.name.slice(0,17)}…` : workspace.root.name, centerX, centerY - 5);
-        ctx.fillStyle = "rgba(255,255,255,.72)";
-        ctx.font = "650 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-        ctx.fillText(`${Math.round(progress * 100)}%`, centerX, centerY + 16);
         ctx.restore();
       }
 
