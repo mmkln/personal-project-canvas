@@ -8,7 +8,7 @@
   const DEFAULT_COLOR = "#6e5ce6";
   const BRIDGE_SCOPE = "personal-workspace-storage";
   const DEFAULT_WORKSPACE = {
-    version: 1,
+    version: 2,
     duration: 12,
     timelineLabel: "Мій простір",
     root: {
@@ -60,10 +60,22 @@
           children: [
             { id: "concepts", name: "Візуальні концепції", color: "#ee6683", weight: 100, progress: 37, children: [] }
           ]
-        }
+        },
+        { id: "health", name: "Здоров’я", color: "#ff6b5f", weight: 8, progress: 42, next: "Обрати наступну практику", children: [] },
+        { id: "relationships", name: "Стосунки", color: "#ff8a65", weight: 8, progress: 36, next: "Визначити важливу розмову", children: [] },
+        { id: "finance", name: "Фінанси", color: "#e5a331", weight: 8, progress: 31, next: "Оновити фінансову картину", children: [] },
+        { id: "learning", name: "Навчання", color: "#c2a52f", weight: 8, progress: 47, next: "Обрати тему для занурення", children: [] },
+        { id: "home", name: "Дім", color: "#58b874", weight: 8, progress: 55, next: "Покращити одну зону", children: [] },
+        { id: "travel", name: "Подорожі", color: "#32a6c4", weight: 8, progress: 18, next: "Обрати наступне місце", children: [] },
+        { id: "community", name: "Спільнота", color: "#667bd9", weight: 8, progress: 29, next: "Зробити один внесок", children: [] },
+        { id: "experiments", name: "Експерименти", color: "#bd6ed8", weight: 8, progress: 24, next: "Запустити малий тест", children: [] }
       ]
     }
   };
+  const RING_EXPANSION_IDS = new Set([
+    "health", "relationships", "finance", "learning",
+    "home", "travel", "community", "experiments"
+  ]);
   let bridgePromise = null;
   let requestSequence = 0;
 
@@ -279,7 +291,7 @@
     });
 
     return {
-      version: 1,
+      version: Math.max(2, numberOr(safe.version, 2)),
       duration: Math.max(1, numberOr(safe.duration, 12)),
       timelineLabel: String(safe.timelineLabel || "Мій час — main"),
       root
@@ -303,11 +315,21 @@
     if (!rootSource) rootSource = DEFAULT_WORKSPACE.root;
 
     const workspace = normalizeWorkspace({
-      version: 1,
+      version: unified?.version ?? 1,
       duration: unified?.duration ?? legacyBranches?.duration ?? DEFAULT_WORKSPACE.duration ?? options.duration ?? 12,
       timelineLabel: unified?.timelineLabel || legacyBranches?.timelineLabel || DEFAULT_WORKSPACE.timelineLabel || options.timelineLabel || "Мій час — main",
       root: rootSource
     });
+
+    if (!unified || numberOr(unified.version, 1) < 2) {
+      const existingIds = new Set(workspace.root.children.map(node => node.id));
+      DEFAULT_WORKSPACE.root.children.forEach((node, index) => {
+        if (!RING_EXPANSION_IDS.has(node.id) || existingIds.has(node.id)) return;
+        workspace.root.children.push(normalizeNode(node, workspace.root.children.length + index));
+      });
+      normalizeWeights(workspace.root);
+      workspace.version = 2;
+    }
 
     attachLegacyTimelines(workspace.root, legacyBranches);
     return await save(workspace);

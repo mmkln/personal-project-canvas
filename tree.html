@@ -350,11 +350,14 @@
 
         function place(parent, start, end, depth, parentItem = null) {
           const children = parent.children || [];
-          const totalLeaves = children.reduce((sum, child) => sum + leafCount(child), 0) || 1;
+          const isRoot = parent.id === workspace.root.id;
+          const totalLeaves = isRoot
+            ? Math.max(1, children.length)
+            : children.reduce((sum, child) => sum + leafCount(child), 0) || 1;
           let cursor = start;
 
           children.forEach((node, index) => {
-            const span = (end - start) * leafCount(node) / totalLeaves;
+            const span = (end - start) * (isRoot ? 1 : leafCount(node)) / totalLeaves;
             const next = index === children.length - 1 ? end : cursor + span;
             const item = {
               node,
@@ -374,17 +377,27 @@
 
         const minDimension = Math.min(cssWidth, cssHeight);
         compactLayout = minDimension < 560;
+        const rootCount = workspace.root.children.length;
+        const denseRoot = rootCount >= 8;
         const outerCardWidth = compactLayout ? 86 : 122;
         maxRadius = Math.max(142, Math.min(390, minDimension / 2 - outerCardWidth / 2 - (compactLayout ? 8 : 16)));
         layout.forEach(item => {
-          const depthRatio = compactLayout && depthCount === 2 && item.depth === 1
-            ? .62
-            : item.depth / depthCount;
+          const depthRatio = item.depth === 1 && denseRoot
+            ? (compactLayout ? .72 : .68)
+            : compactLayout && depthCount === 2 && item.depth === 1
+              ? .62
+              : item.depth / depthCount;
           item.radius = maxRadius * depthRatio;
-          item.cardWidth = compactLayout
-            ? clamp(94 - item.depth * 4, 84, 90)
-            : clamp(140 - item.depth * 8, 108, 132);
-          item.cardHeight = compactLayout ? 32 : item.depth === 1 ? 40 : 36;
+          if (item.depth === 1 && denseRoot) {
+            const chord = 2 * item.radius * Math.sin(Math.PI / rootCount);
+            item.cardWidth = clamp(chord * .82, compactLayout ? 46 : 72, compactLayout ? 72 : 104);
+            item.cardHeight = compactLayout ? 28 : 32;
+          } else {
+            item.cardWidth = compactLayout
+              ? clamp(94 - item.depth * 4, 84, 90)
+              : clamp(140 - item.depth * 8, 108, 132);
+            item.cardHeight = compactLayout ? 32 : item.depth === 1 ? 40 : 36;
+          }
         });
 
         empty.hidden = layout.length > 0;
@@ -461,6 +474,7 @@
       }
 
       function drawConnector(item, related) {
+        if (!item.parentItem) return;
         const child = screenPoint(item);
         const focused = !related || related.has(item.node.id);
         const selected = selectedId === item.node.id;
@@ -548,7 +562,9 @@
         ctx.stroke();
 
         ctx.fillStyle = focused ? (selected || hovered ? item.node.color : "#363638") : "rgba(54,54,56,.25)";
-        const fontSize = compactLayout ? 10 : item.depth === 1 ? 12 : 11;
+        const fontSize = item.depth === 1 && workspace.root.children.length >= 8
+          ? item.cardWidth < 58 ? 8 : item.cardWidth < 82 ? 9 : 10
+          : compactLayout ? 10 : item.depth === 1 ? 12 : 11;
         ctx.font = `${selected || hovered ? 700 : 650} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
