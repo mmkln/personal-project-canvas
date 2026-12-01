@@ -292,6 +292,7 @@
       let centerX = 0;
       let centerY = 0;
       let maxRadius = 200;
+      let fitZoom = 1;
       let compactLayout = false;
       let rotation = -.06;
       let targetRotation = -.06;
@@ -351,7 +352,7 @@
           if (parent) parentById.set(node.id, parent);
         });
 
-        function place(parent, start, end, depth, parentItem = null) {
+        function place(parent, start, end, depth, parentItem = null, rootArcStart = start, rootArcEnd = end) {
           const children = parent.children || [];
           const isRoot = parent.id === workspace.root.id;
           const totalLeaves = isRoot
@@ -368,10 +369,12 @@
               depth,
               angle: (cursor + next) / 2,
               arcStart: cursor,
-              arcEnd: next
+              arcEnd: next,
+              rootArcStart: isRoot ? cursor : rootArcStart,
+              rootArcEnd: isRoot ? next : rootArcEnd
             };
             layout.push(item);
-            place(node, cursor, next, depth + 1, item);
+            place(node, cursor, next, depth + 1, item, item.rootArcStart, item.rootArcEnd);
             cursor = next;
           });
         }
@@ -382,24 +385,32 @@
         compactLayout = minDimension < 560;
         const rootCount = workspace.root.children.length;
         const denseRoot = rootCount >= 8;
-        const outerCardWidth = compactLayout ? 86 : 122;
-        maxRadius = Math.max(142, Math.min(390, minDimension / 2 - outerCardWidth / 2 - (compactLayout ? 8 : 16)));
+        const availableRadius = Math.max(136, Math.min(430, minDimension / 2 - (compactLayout ? 24 : 36)));
+        const firstRadius = denseRoot
+          ? clamp(rootCount * (compactLayout ? 13 : 15), compactLayout ? 88 : 112, compactLayout ? 122 : 150)
+          : clamp(rootCount * (compactLayout ? 13 : 19), compactLayout ? 86 : 112, compactLayout ? 118 : 144);
+        const availableGap = depthCount > 1 ? (availableRadius - firstRadius) / (depthCount - 1) : 0;
+        const levelGap = depthCount > 1
+          ? clamp(availableGap, compactLayout ? 34 : 52, compactLayout ? 50 : 68)
+          : 0;
+        const firstHopExtra = depthCount > 1 ? compactLayout ? 18 : 54 : 0;
+        maxRadius = firstRadius + firstHopExtra + Math.max(0, depthCount - 1) * levelGap;
+        fitZoom = Math.min(1, availableRadius / Math.max(1, maxRadius));
+
         layout.forEach(item => {
-          const depthRatio = item.depth === 1 && denseRoot
-            ? (compactLayout ? .72 : .68)
-            : compactLayout && depthCount === 2 && item.depth === 1
-              ? .62
-              : item.depth / depthCount;
-          item.radius = maxRadius * depthRatio;
+          const phase = [0, .38, -.38, .22, -.22, .31, -.31][(item.depth - 1) % 7];
+          item.angle += (item.rootArcEnd - item.rootArcStart) * phase;
+          item.radius = firstRadius + (item.depth > 1 ? firstHopExtra : 0) + (item.depth - 1) * levelGap;
+          item.cardWidth = item.depth === 1
+            ? compactLayout ? denseRoot ? 78 : 86 : denseRoot ? 104 : 112
+            : compactLayout
+              ? clamp(98 - item.depth * 3, 78, 92)
+              : clamp(122 - item.depth * 4, 100, 114);
+          item.cardHeight = compactLayout ? 30 : item.depth === 1 ? 40 : 36;
+
           if (item.depth === 1 && denseRoot) {
             const chord = 2 * item.radius * Math.sin(Math.PI / rootCount);
-            item.cardWidth = clamp(chord * .82, compactLayout ? 46 : 72, compactLayout ? 72 : 104);
-            item.cardHeight = compactLayout ? 28 : 32;
-          } else {
-            item.cardWidth = compactLayout
-              ? clamp(94 - item.depth * 4, 84, 90)
-              : clamp(140 - item.depth * 8, 108, 132);
-            item.cardHeight = compactLayout ? 32 : item.depth === 1 ? 40 : 36;
+            item.cardWidth = Math.min(item.cardWidth, chord * .82);
           }
         });
 
@@ -417,7 +428,7 @@
         canvas.style.height = `${cssHeight}px`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         centerX = cssWidth * .5;
-        centerY = cssHeight * .50;
+        centerY = cssHeight * (Math.min(cssWidth, cssHeight) < 560 ? .50 : .46);
         rebuildLayout();
         draw();
       }
@@ -446,17 +457,18 @@
         return ids;
       }
 
-      function drawGuideRings(depthCount) {
+      function drawGuideRings() {
         ctx.save();
         ctx.strokeStyle = "rgba(29,29,31,.045)";
         ctx.lineWidth = 1;
         ctx.setLineDash([2, 8]);
-        for (let depth = 1; depth <= depthCount; depth++) {
-          const radius = maxRadius * depth / depthCount * zoom;
+        const radii = [...new Set(layout.map(item => Math.round(item.radius)))].sort((a, b) => a - b);
+        radii.forEach(baseRadius => {
+          const radius = baseRadius * zoom;
           ctx.beginPath();
           ctx.arc(centerX, centerY, radius, 0, TAU);
           ctx.stroke();
-        }
+        });
         ctx.setLineDash([]);
         ctx.restore();
       }
@@ -482,7 +494,7 @@
         const selected = selectedId === item.node.id;
         const childAngle = item.angle + rotation;
         const childEdge = cardEdgeDistance(item, childAngle);
-        const end = polarPoint(childAngle, Math.max(0, item.radius - childEdge / zoom - 2));
+        const end = polarPoint(childAngle, Math.max(0, item.radius - childEdge - 2 / zoom));
         let start = rootPoint();
         let trunkEnd;
 
@@ -490,7 +502,7 @@
           const parentAngle = item.parentItem.angle + rotation;
           const parentEdge = cardEdgeDistance(item.parentItem, parentAngle);
           const gap = item.radius - item.parentItem.radius;
-          start = polarPoint(parentAngle, item.parentItem.radius + parentEdge / zoom + 2);
+          start = polarPoint(parentAngle, item.parentItem.radius + parentEdge + 2 / zoom);
           trunkEnd = polarPoint(parentAngle, item.parentItem.radius + gap * .42);
         } else {
           trunkEnd = polarPoint(childAngle, item.radius * .34);
@@ -526,13 +538,13 @@
         return name.length > 19 ? `${name.slice(0, 18)}…` : name;
       }
 
-      function drawGrip(x, y, alpha = .5) {
+      function drawGrip(x, y, alpha = .5, scale = 1) {
         ctx.save();
         ctx.fillStyle = `rgba(60,60,67,${alpha})`;
         for (let column = 0; column < 2; column++) {
           for (let row = 0; row < 2; row++) {
             ctx.beginPath();
-            ctx.arc(x + column * 4, y + row * 4, 1.1, 0, TAU);
+            ctx.arc(x + column * 4 * scale, y + row * 4 * scale, 1.1 * scale, 0, TAU);
             ctx.fill();
           }
         }
@@ -561,7 +573,7 @@
         ctx.font = "600 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
-        ctx.fillText("Вкласти сюди", target.x, target.y - targetItem.cardHeight / 2 - 9);
+        ctx.fillText("Вкласти сюди", target.x, target.y - targetItem.cardHeight * zoom / 2 - 9);
         ctx.restore();
       }
 
@@ -569,8 +581,8 @@
         if (!dragNodeId || !dragPoint) return;
         const item = layout.find(entry => entry.node.id === dragNodeId);
         if (!item) return;
-        const width = item.cardWidth;
-        const height = item.cardHeight;
+        const width = item.cardWidth * zoom;
+        const height = item.cardHeight * zoom;
         const path = roundedCardPath(dragPoint.x, dragPoint.y, width, height);
 
         ctx.save();
@@ -584,14 +596,15 @@
         ctx.strokeStyle = "rgba(29,29,31,.28)";
         ctx.lineWidth = 1.4;
         ctx.stroke(path);
-        const gripX = dragPoint.x - width / 2 + (width < 64 ? 9 : 13);
-        drawGrip(gripX - 2, dragPoint.y - 2, .70);
+        const compactCard = item.cardWidth < 64;
+        const gripX = dragPoint.x - width / 2 + (compactCard ? 9 : 13) * zoom;
+        drawGrip(gripX - 2 * zoom, dragPoint.y - 2 * zoom, .70, zoom);
         ctx.fillStyle = "#1d1d1f";
-        const fontSize = width < 58 ? 8 : width < 82 ? 9 : 11;
+        const fontSize = (item.cardWidth < 58 ? 8 : item.cardWidth < 82 ? 9 : 11) * zoom;
         ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(shortName(item.node.name), dragPoint.x - width / 2 + (width < 64 ? 18 : 25), dragPoint.y + .5, width - (width < 64 ? 22 : 31));
+        ctx.fillText(shortName(item.node.name), dragPoint.x - width / 2 + (compactCard ? 18 : 25) * zoom, dragPoint.y + .5, width - (compactCard ? 22 : 31) * zoom);
         ctx.restore();
       }
 
@@ -602,8 +615,8 @@
         const hovered = hoveredId === item.node.id;
         const target = dropTargetId === item.node.id;
         const dragging = dragNodeId === item.node.id;
-        const width = item.cardWidth;
-        const height = item.cardHeight;
+        const width = item.cardWidth * zoom;
+        const height = item.cardHeight * zoom;
         const path = roundedCardPath(point.x, point.y, width, height);
 
         ctx.save();
@@ -632,16 +645,17 @@
         ctx.lineWidth = target ? 2 : selected ? 1.5 : 1;
         ctx.stroke(path);
 
-        const gripX = point.x - width / 2 + (width < 64 ? 9 : 13);
-        drawGrip(gripX - 2, point.y - 2, focused ? (hovered || selected || target ? .70 : .38) : .12);
+        const compactCard = item.cardWidth < 64;
+        const gripX = point.x - width / 2 + (compactCard ? 9 : 13) * zoom;
+        drawGrip(gripX - 2 * zoom, point.y - 2 * zoom, focused ? (hovered || selected || target ? .70 : .38) : .12, zoom);
         ctx.fillStyle = focused ? "#363638" : "rgba(54,54,56,.25)";
-        const fontSize = item.depth === 1 && workspace.root.children.length >= 8
+        const fontSize = (item.depth === 1 && workspace.root.children.length >= 8
           ? item.cardWidth < 58 ? 8 : item.cardWidth < 82 ? 9 : 10
-          : compactLayout ? 10 : item.depth === 1 ? 12 : 11;
+          : compactLayout ? 10 : item.depth === 1 ? 12 : 11) * zoom;
         ctx.font = `${selected || hovered ? 700 : 650} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(shortName(item.node.name), point.x - width / 2 + (width < 64 ? 18 : 25), point.y + .5, width - (width < 64 ? 22 : 31));
+        ctx.fillText(shortName(item.node.name), point.x - width / 2 + (compactCard ? 18 : 25) * zoom, point.y + .5, width - (compactCard ? 22 : 31) * zoom);
         ctx.restore();
 
         hits.push({
@@ -657,9 +671,8 @@
         ctx.clearRect(0, 0, cssWidth, cssHeight);
         if (!layout.length) return;
         hits = [];
-        const depthCount = Math.max(1, treeDepth(workspace.root));
         const related = relatedIds(dropTargetId || selectedId || hoveredId);
-        drawGuideRings(depthCount);
+        drawGuideRings();
         layout.forEach(item => drawConnector(item, related));
         drawDropPreview();
         [...layout].sort((a, b) => a.depth - b.depth).forEach(item => drawCard(item, related));
@@ -796,7 +809,7 @@
 
       function fit() {
         targetRotation = -.06;
-        targetZoom = 1;
+        targetZoom = fitZoom;
       }
 
       document.getElementById("fitButton").addEventListener("click", fit);
@@ -923,7 +936,7 @@
       });
       canvas.addEventListener("wheel", event => {
         event.preventDefault();
-        targetZoom = clamp(targetZoom * (event.deltaY > 0 ? .92 : 1.08), .65, 1.45);
+        targetZoom = clamp(targetZoom * (event.deltaY > 0 ? .92 : 1.08), Math.min(.55, fitZoom), 1.55);
       }, { passive: false });
       canvas.addEventListener("dblclick", fit);
       canvas.addEventListener("keydown", event => {
