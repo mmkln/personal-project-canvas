@@ -86,7 +86,7 @@
       min-height: 0;
       overflow: hidden;
       background:
-        radial-gradient(circle at 50% 48%, rgba(110,92,230,.045), transparent 34%),
+        radial-gradient(circle at 50% 48%, rgba(118,118,128,.035), transparent 34%),
         linear-gradient(180deg, #fff, #fbfbfd);
     }
 
@@ -235,8 +235,8 @@
 
     <section class="stage" id="stage">
       <canvas id="treeCanvas" tabindex="0" aria-label="Кругове дерево декомпозиції"></canvas>
-      <div class="hint">Перетягніть, щоб обертати · колесо, щоб масштабувати · натисніть картку</div>
-      <div class="legend">Глибина структури — від центру назовні</div>
+      <div class="hint">Картку на картку — вкласти · картку на фон — перший рівень · фон — обертати</div>
+      <div class="legend">Перетягніть елементи, щоб перебудувати дерево</div>
 
       <aside class="inspector" id="inspector" hidden>
         <div class="inspector-head">
@@ -299,6 +299,9 @@
       let targetZoom = 1;
       let pointer = null;
       let pointerMoved = false;
+      let dragNodeId = null;
+      let dragPoint = null;
+      let dropTargetId = null;
       let saveTimer = null;
 
       function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
@@ -475,7 +478,6 @@
 
       function drawConnector(item, related) {
         if (!item.parentItem) return;
-        const child = screenPoint(item);
         const focused = !related || related.has(item.node.id);
         const selected = selectedId === item.node.id;
         const childAngle = item.angle + rotation;
@@ -497,12 +499,14 @@
         const turnIn = polarPoint(childAngle, item.radius - Math.max(18, (item.radius - (item.parentItem?.radius || 0)) * .24));
 
         ctx.save();
-        ctx.strokeStyle = rgba(item.node.color, focused ? (selected ? .94 : .48) : .08);
-        ctx.lineWidth = selected ? 3 : 1.7;
+        ctx.strokeStyle = focused
+          ? selected ? "rgba(29,29,31,.72)" : "rgba(60,60,67,.30)"
+          : "rgba(60,60,67,.07)";
+        ctx.lineWidth = selected ? 2.5 : 1.6;
         ctx.lineCap = "round";
         if (selected) {
-          ctx.shadowColor = rgba(item.node.color, .28);
-          ctx.shadowBlur = 10;
+          ctx.shadowColor = "rgba(29,29,31,.14)";
+          ctx.shadowBlur = 8;
         }
         ctx.beginPath();
         ctx.moveTo(start.x, start.y);
@@ -514,7 +518,7 @@
 
       function roundedCardPath(x, y, width, height) {
         const path = new Path2D();
-        path.roundRect(x - width / 2, y - height / 2, width, height, 10);
+        path.roundRect(x - width / 2, y - height / 2, width, height, Math.min(12, height / 2));
         return path;
       }
 
@@ -522,53 +526,122 @@
         return name.length > 19 ? `${name.slice(0, 18)}…` : name;
       }
 
+      function drawGrip(x, y, alpha = .5) {
+        ctx.save();
+        ctx.fillStyle = `rgba(60,60,67,${alpha})`;
+        for (let column = 0; column < 2; column++) {
+          for (let row = 0; row < 2; row++) {
+            ctx.beginPath();
+            ctx.arc(x + column * 4, y + row * 4, 1.1, 0, TAU);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawDropPreview() {
+        if (!dragNodeId || !dropTargetId || !dragPoint) return;
+        const targetItem = layout.find(item => item.node.id === dropTargetId);
+        if (!targetItem) return;
+        const target = screenPoint(targetItem);
+        const controlX = lerp(target.x, dragPoint.x, .52);
+        const controlY = lerp(target.y, dragPoint.y, .34) - 14;
+
+        ctx.save();
+        ctx.strokeStyle = "rgba(29,29,31,.30)";
+        ctx.lineWidth = 2;
+        ctx.lineCap = "round";
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(target.x, target.y);
+        ctx.quadraticCurveTo(controlX, controlY, dragPoint.x, dragPoint.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(29,29,31,.60)";
+        ctx.font = "600 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText("Вкласти сюди", target.x, target.y - targetItem.cardHeight / 2 - 9);
+        ctx.restore();
+      }
+
+      function drawFloatingCard() {
+        if (!dragNodeId || !dragPoint) return;
+        const item = layout.find(entry => entry.node.id === dragNodeId);
+        if (!item) return;
+        const width = item.cardWidth;
+        const height = item.cardHeight;
+        const path = roundedCardPath(dragPoint.x, dragPoint.y, width, height);
+
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,.20)";
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 10;
+        ctx.fillStyle = "rgba(255,255,255,.98)";
+        ctx.fill(path);
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = "rgba(29,29,31,.28)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke(path);
+        const gripX = dragPoint.x - width / 2 + (width < 64 ? 9 : 13);
+        drawGrip(gripX - 2, dragPoint.y - 2, .70);
+        ctx.fillStyle = "#1d1d1f";
+        const fontSize = width < 58 ? 8 : width < 82 ? 9 : 11;
+        ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(shortName(item.node.name), dragPoint.x - width / 2 + (width < 64 ? 18 : 25), dragPoint.y + .5, width - (width < 64 ? 22 : 31));
+        ctx.restore();
+      }
+
       function drawCard(item, related) {
         const point = screenPoint(item);
         const focused = !related || related.has(item.node.id);
         const selected = selectedId === item.node.id;
         const hovered = hoveredId === item.node.id;
+        const target = dropTargetId === item.node.id;
+        const dragging = dragNodeId === item.node.id;
         const width = item.cardWidth;
         const height = item.cardHeight;
         const path = roundedCardPath(point.x, point.y, width, height);
-        const progress = nodeProgress(item.node) / 100;
 
         ctx.save();
-        if (selected || hovered) {
-          ctx.shadowColor = rgba(item.node.color, .20);
-          ctx.shadowBlur = 18;
-          ctx.shadowOffsetY = 5;
+        if (dragging) {
+          ctx.strokeStyle = "rgba(60,60,67,.22)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.stroke(path);
+          ctx.restore();
+          return;
+        }
+        if (selected || hovered || target) {
+          ctx.shadowColor = "rgba(0,0,0,.11)";
+          ctx.shadowBlur = target ? 20 : 14;
+          ctx.shadowOffsetY = target ? 7 : 4;
         }
         ctx.fillStyle = focused
-          ? selected
-            ? rgba(item.node.color, .18)
-            : "rgba(255,255,255,.92)"
+          ? target ? "rgba(239,239,242,.98)" : selected ? "rgba(245,245,247,.98)" : "rgba(255,255,255,.94)"
           : "rgba(255,255,255,.48)";
         ctx.fill(path);
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
-        ctx.strokeStyle = focused ? rgba(item.node.color, selected ? .92 : .32) : "rgba(29,29,31,.05)";
-        ctx.lineWidth = selected ? 2 : 1;
+        ctx.strokeStyle = focused
+          ? target ? "rgba(29,29,31,.58)" : selected ? "rgba(29,29,31,.42)" : "rgba(29,29,31,.14)"
+          : "rgba(29,29,31,.05)";
+        ctx.lineWidth = target ? 2 : selected ? 1.5 : 1;
         ctx.stroke(path);
 
-        const dotX = point.x - width / 2 + 17;
-        ctx.strokeStyle = focused ? rgba(item.node.color, .18) : "rgba(29,29,31,.04)";
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(dotX, point.y, 6, 0, TAU);
-        ctx.stroke();
-        ctx.strokeStyle = focused ? rgba(item.node.color, .92) : "rgba(29,29,31,.09)";
-        ctx.beginPath();
-        ctx.arc(dotX, point.y, 6, -Math.PI / 2, -Math.PI / 2 + TAU * progress);
-        ctx.stroke();
-
-        ctx.fillStyle = focused ? (selected || hovered ? item.node.color : "#363638") : "rgba(54,54,56,.25)";
+        const gripX = point.x - width / 2 + (width < 64 ? 9 : 13);
+        drawGrip(gripX - 2, point.y - 2, focused ? (hovered || selected || target ? .70 : .38) : .12);
+        ctx.fillStyle = focused ? "#363638" : "rgba(54,54,56,.25)";
         const fontSize = item.depth === 1 && workspace.root.children.length >= 8
           ? item.cardWidth < 58 ? 8 : item.cardWidth < 82 ? 9 : 10
           : compactLayout ? 10 : item.depth === 1 ? 12 : 11;
         ctx.font = `${selected || hovered ? 700 : 650} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(shortName(item.node.name), point.x - width / 2 + 30, point.y + .5, width - 37);
+        ctx.fillText(shortName(item.node.name), point.x - width / 2 + (width < 64 ? 18 : 25), point.y + .5, width - (width < 64 ? 22 : 31));
         ctx.restore();
 
         hits.push({
@@ -585,16 +658,19 @@
         if (!layout.length) return;
         hits = [];
         const depthCount = Math.max(1, treeDepth(workspace.root));
-        const related = relatedIds(selectedId || hoveredId);
+        const related = relatedIds(dropTargetId || selectedId || hoveredId);
         drawGuideRings(depthCount);
         layout.forEach(item => drawConnector(item, related));
+        drawDropPreview();
         [...layout].sort((a, b) => a.depth - b.depth).forEach(item => drawCard(item, related));
+        drawFloatingCard();
       }
 
-      function hitAt(x, y) {
+      function hitAt(x, y, excludedId = null, margin = 0) {
         for (let i = hits.length - 1; i >= 0; i--) {
           const hit = hits[i];
-          if (x >= hit.left && x <= hit.right && y >= hit.top && y <= hit.bottom) return hit.id;
+          if (hit.id === excludedId) continue;
+          if (x >= hit.left - margin && x <= hit.right + margin && y >= hit.top - margin && y <= hit.bottom + margin) return hit.id;
         }
         return null;
       }
@@ -617,7 +693,7 @@
         const parent = parentById.get(node.id);
         const branch = branchById.get(node.id);
         const progress = Math.round(nodeProgress(node));
-        document.getElementById("inspectorDot").style.background = node.color;
+        document.getElementById("inspectorDot").style.background = "#8e8e93";
         document.getElementById("inspectorName").textContent = node.name;
         document.getElementById("inspectorPath").textContent = pathFor(node);
         document.getElementById("inspectorState").textContent = branch?.end == null ? "відкрита" : "завершена";
@@ -628,13 +704,13 @@
         const importanceRange = document.getElementById("importanceRange");
         importanceRange.value = importance;
         importanceRange.disabled = !parent || parent.children.length < 2;
-        importanceRange.style.setProperty("--control-color", node.color);
+        importanceRange.style.setProperty("--control-color", "#6e6e73");
         document.getElementById("importanceValue").value = `${importance}%`;
 
         const progressRange = document.getElementById("progressRange");
         progressRange.value = progress;
         progressRange.disabled = node.children.length > 0;
-        progressRange.style.setProperty("--control-color", node.color);
+        progressRange.style.setProperty("--control-color", "#6e6e73");
         document.getElementById("progressValue").value = `${progress}%`;
       }
 
@@ -644,6 +720,9 @@
           workspace = await WorkspaceStore.save(workspace);
           branchState = WorkspaceStore.toBranchState(workspace);
           branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+          rebuildLayout();
+          updateInspector();
+          draw();
         }, 160);
       }
 
@@ -658,6 +737,61 @@
         siblings.forEach(sibling => { sibling.weight = Math.max(.001, sibling.weight) / total * remaining; });
         scheduleSave();
         draw();
+      }
+
+      function containsNode(root, candidateId) {
+        let found = false;
+        walk(root, node => {
+          if (node.id === candidateId) found = true;
+        });
+        return found;
+      }
+
+      function validDropTarget(sourceId, targetId) {
+        if (!sourceId || !targetId || sourceId === targetId) return false;
+        const source = nodeById.get(sourceId);
+        return Boolean(source) && !containsNode(source, targetId);
+      }
+
+      function rebalanceChildren(parent) {
+        if (!parent?.children?.length) return;
+        const total = parent.children.reduce((sum, child) => sum + Math.max(.001, Number(child.weight) || 0), 0);
+        if (total <= .001) {
+          const equal = 100 / parent.children.length;
+          parent.children.forEach(child => { child.weight = equal; });
+          return;
+        }
+        parent.children.forEach(child => {
+          child.weight = Math.max(.001, Number(child.weight) || 0) / total * 100;
+        });
+      }
+
+      function moveNode(sourceId, targetId = null) {
+        const source = nodeById.get(sourceId);
+        const oldParent = parentById.get(sourceId);
+        const nextParent = targetId ? nodeById.get(targetId) : workspace.root;
+        if (!source || !oldParent || !nextParent || oldParent.id === nextParent.id) return false;
+        if (targetId && !validDropTarget(sourceId, targetId)) return false;
+
+        const oldIndex = oldParent.children.findIndex(child => child.id === sourceId);
+        if (oldIndex < 0) return false;
+        oldParent.children.splice(oldIndex, 1);
+        nextParent.children.push(source);
+        rebalanceChildren(oldParent);
+        rebalanceChildren(nextParent);
+        rebuildLayout();
+        scheduleSave();
+        return true;
+      }
+
+      function clearDragState() {
+        dragNodeId = null;
+        dragPoint = null;
+        dropTargetId = null;
+        pointer = null;
+        pointerMoved = false;
+        canvas.classList.remove("dragging");
+        canvas.style.cursor = hoveredId ? "grab" : "grab";
       }
 
       function fit() {
@@ -692,10 +826,15 @@
         const rect = canvas.getBoundingClientRect();
         const x = event.clientX - rect.left;
         const y = event.clientY - rect.top;
+        const nodeId = hitAt(x, y);
         pointer = {
           id: event.pointerId,
           x: event.clientX,
           y: event.clientY,
+          canvasX: x,
+          canvasY: y,
+          mode: nodeId ? "node" : "rotate",
+          nodeId,
           angle: Math.atan2(y - centerY, x - centerX),
           rotation
         };
@@ -709,7 +848,23 @@
         if (pointer && pointer.id === event.pointerId) {
           const dx = event.clientX - pointer.x;
           const dy = event.clientY - pointer.y;
-          if (Math.hypot(dx, dy) > 3) pointerMoved = true;
+          const distance = Math.hypot(dx, dy);
+          if (distance > 4) pointerMoved = true;
+
+          if (pointer.mode === "node") {
+            if (!pointerMoved) return;
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+            dragNodeId = pointer.nodeId;
+            dragPoint = { x, y };
+            hoveredId = null;
+            const candidate = hitAt(x, y, dragNodeId, 12);
+            dropTargetId = validDropTarget(dragNodeId, candidate) ? candidate : null;
+            canvas.style.cursor = "grabbing";
+            draw();
+            return;
+          }
+
           const angle = Math.atan2(event.clientY - rect.top - centerY, event.clientX - rect.left - centerX);
           let delta = angle - pointer.angle;
           if (delta > Math.PI) delta -= TAU;
@@ -723,14 +878,32 @@
           hoveredId = id;
           draw();
         }
-        canvas.style.cursor = hoveredId ? "pointer" : "grab";
+        canvas.style.cursor = hoveredId ? "grab" : "grab";
       });
 
       canvas.addEventListener("pointerup", event => {
         if (!pointer || pointer.id !== event.pointerId) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+
+        if (pointer.mode === "node" && pointerMoved) {
+          const sourceId = pointer.nodeId;
+          const candidate = hitAt(x, y, sourceId, 12);
+          if (validDropTarget(sourceId, candidate)) {
+            moveNode(sourceId, candidate);
+          } else if (!candidate && parentById.get(sourceId)?.id !== workspace.root.id) {
+            moveNode(sourceId, null);
+          }
+          selectedId = sourceId;
+          clearDragState();
+          updateInspector();
+          draw();
+          return;
+        }
+
         if (!pointerMoved) {
-          const rect = canvas.getBoundingClientRect();
-          selectedId = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+          selectedId = hitAt(x, y);
           updateInspector();
           draw();
         }
@@ -739,8 +912,8 @@
       });
 
       canvas.addEventListener("pointercancel", () => {
-        pointer = null;
-        canvas.classList.remove("dragging");
+        clearDragState();
+        draw();
       });
       canvas.addEventListener("pointerleave", () => {
         if (!pointer) {
@@ -755,6 +928,7 @@
       canvas.addEventListener("dblclick", fit);
       canvas.addEventListener("keydown", event => {
         if (event.key === "Escape") {
+          if (dragNodeId) clearDragState();
           selectedId = null;
           updateInspector();
           draw();
