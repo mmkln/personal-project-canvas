@@ -112,16 +112,17 @@
 
     .tree-link {
       fill: none;
-      stroke: rgba(60,60,67,.25);
-      stroke-width: 1.5;
+      stroke: rgba(60,60,67,.38);
+      stroke-width: 1.35;
       stroke-linecap: round;
       stroke-linejoin: round;
       transition: opacity 160ms ease, stroke 160ms ease, stroke-width 160ms ease;
     }
 
-    .tree-link.is-related { stroke: rgba(60,60,67,.34); }
+    .tree-link.is-related { stroke: rgba(60,60,67,.52); }
     .tree-link.is-muted { opacity: .13; }
-    .tree-trunk.is-related { stroke-width: 1.8; }
+    .tree-trunk { stroke-width: 1.55; }
+    .tree-trunk.is-related { stroke-width: 1.75; }
 
     .tree-nodes { pointer-events: none; }
 
@@ -170,6 +171,33 @@
     }
 
     .tree-node.is-root .tree-label { font-weight: 720; }
+
+    .tree-node.depth-1 {
+      padding: 0 16px 0 12px;
+      border-radius: 14px;
+      border-color: rgba(29,29,31,.20);
+      box-shadow: 0 4px 14px rgba(0,0,0,.055);
+    }
+
+    .tree-node.depth-1 .tree-label {
+      font-weight: 720;
+      letter-spacing: -.018em;
+    }
+
+    .tree-node.depth-2 {
+      padding: 0 13px 0 10px;
+      border-radius: 11px;
+    }
+
+    .tree-node.depth-2 .tree-label { font-weight: 620; }
+
+    .tree-node.depth-3 {
+      padding: 0 11px 0 9px;
+      border-radius: 10px;
+      box-shadow: 0 2px 6px rgba(0,0,0,.025);
+    }
+
+    .tree-node.depth-3 .tree-label { font-weight: 560; }
 
     .tree-node.is-drop-target {
       z-index: 5;

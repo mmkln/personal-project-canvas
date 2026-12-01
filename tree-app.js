@@ -107,6 +107,29 @@
     linksLayer.appendChild(path);
   }
 
+  function vector(angle) {
+    return { x: Math.cos(angle), y: Math.sin(angle) };
+  }
+
+  function pointOffset(point, direction, distance) {
+    return {
+      x: point.x + direction.x * distance,
+      y: point.y + direction.y * distance
+    };
+  }
+
+  function pointDistance(a, b) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+
+  function radialCurve(start, end, startAngle, endAngle) {
+    const distance = pointDistance(start, end);
+    const handle = Math.max(18, distance * .42);
+    const c1 = pointOffset(start, vector(startAngle), handle);
+    const c2 = pointOffset(end, vector(endAngle), -handle);
+    return `M ${start.x} ${start.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`;
+  }
+
   function renderLinks() {
     linksLayer.replaceChildren();
     linksLayer.setAttribute("viewBox", `0 0 ${stage.clientWidth} ${stage.clientHeight}`);
@@ -117,7 +140,7 @@
       if (!parentItem.children.length) return;
       const parentPoint = screenPoint(parentItem);
       const nearestChildRadius = Math.min(...parentItem.children.map(child => child.radius));
-      const forkRadius = parentItem.radius + (nearestChildRadius - parentItem.radius) * .40;
+      const forkRadius = parentItem.radius + (nearestChildRadius - parentItem.radius) * .44;
       const junction = polarPoint(parentItem.angle, forkRadius);
       const start = rectangleEdge(
         parentPoint,
@@ -130,8 +153,30 @@
         || parentItem.children.some(child => related.has(child.node.id));
       const trunkClass = branchRelated ? "tree-link tree-trunk is-related" : "tree-link tree-trunk is-muted";
 
+      if (parentItem.children.length === 1) {
+        const childItem = parentItem.children[0];
+        const childPoint = screenPoint(childItem);
+        const end = rectangleEdge(
+          childPoint,
+          start,
+          childItem.size.width * view.zoom,
+          childItem.size.height * view.zoom
+        );
+        addPath(
+          radialCurve(start, end, parentItem.angle, childItem.angle),
+          trunkClass,
+          parentItem.node.id,
+          childItem.node.id
+        );
+        return;
+      }
+
+      const trunkHandle = pointDistance(start, junction) * .42;
+      const parentDirection = vector(parentItem.angle);
+      const trunkC1 = pointOffset(start, parentDirection, trunkHandle);
+      const trunkC2 = pointOffset(junction, parentDirection, -trunkHandle * .35);
       addPath(
-        `M ${start.x} ${start.y} L ${junction.x} ${junction.y}`,
+        `M ${start.x} ${start.y} C ${trunkC1.x} ${trunkC1.y} ${trunkC2.x} ${trunkC2.y} ${junction.x} ${junction.y}`,
         trunkClass,
         parentItem.node.id,
         null
@@ -139,17 +184,21 @@
 
       parentItem.children.forEach(childItem => {
         const childPoint = screenPoint(childItem);
-        const turn = polarPoint(childItem.angle, forkRadius);
         const end = rectangleEdge(
           childPoint,
-          turn,
+          junction,
           childItem.size.width * view.zoom,
           childItem.size.height * view.zoom
         );
         const childRelated = !related || related.has(childItem.node.id);
         const twigClass = childRelated ? "tree-link tree-twig is-related" : "tree-link tree-twig is-muted";
+        const branchLength = pointDistance(junction, end);
+        const parentDirection = vector(parentItem.angle);
+        const childDirection = vector(childItem.angle);
+        const twigC1 = pointOffset(junction, parentDirection, branchLength * .38);
+        const twigC2 = pointOffset(end, childDirection, -branchLength * .36);
         addPath(
-          `M ${junction.x} ${junction.y} C ${junction.x} ${junction.y} ${turn.x} ${turn.y} ${end.x} ${end.y}`,
+          `M ${junction.x} ${junction.y} C ${twigC1.x} ${twigC1.y} ${twigC2.x} ${twigC2.y} ${end.x} ${end.y}`,
           twigClass,
           parentItem.node.id,
           childItem.node.id
@@ -193,7 +242,11 @@
       element.style.width = `${item.size.width}px`;
       element.style.height = `${item.size.height}px`;
       element.style.setProperty("--node-scale", view.zoom);
-      const naturalFontSize = layout.compact ? 12 : 13;
+      element.dataset.depth = item.depth;
+      element.classList.toggle("is-leaf", item.children.length === 0);
+      element.classList.remove("depth-1", "depth-2", "depth-3");
+      element.classList.add(`depth-${Math.min(item.depth, 3)}`);
+      const naturalFontSize = item.depth === 1 ? (layout.compact ? 13 : 15) : item.depth === 2 ? 13 : 12;
       const screenFontSize = clamp(naturalFontSize * view.zoom, 10, naturalFontSize);
       element.style.setProperty("--label-size", `${screenFontSize / view.zoom}px`);
       element.classList.toggle("is-root", item.depth === 1);

@@ -2,36 +2,44 @@
   "use strict";
 
   const TAU = Math.PI * 2;
+  const measureCanvas = document.createElement("canvas");
+  const measureContext = measureCanvas.getContext("2d");
 
   function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
   }
 
-  function cardSize(node, compact) {
-    const length = String(node?.name || "").trim().length;
+  function cardSize(node, compact, depth) {
+    const label = String(node?.name || "").trim() || "Нова сутність";
+    const fontSize = depth === 1 ? (compact ? 13 : 15) : depth === 2 ? 13 : 12;
+    const fontWeight = depth === 1 ? 700 : depth === 2 ? 620 : 560;
+    if (measureContext) measureContext.font = `${fontWeight} ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;
+    const measured = measureContext
+      ? measureContext.measureText(label).width
+      : label.length * fontSize * .56;
+    const grip = depth <= 2 ? 18 : 15;
+    const padding = depth === 1 ? 30 : depth === 2 ? 25 : 22;
+    const maxWidth = compact ? (depth === 1 ? 148 : 128) : depth === 1 ? 196 : 168;
+
     return {
-      width: compact
-        ? clamp(70 + length * 3.2, 88, 122)
-        : clamp(76 + length * 3.8, 104, 146),
-      height: compact ? 34 : 40
+      width: clamp(Math.ceil(measured + grip + padding), compact ? 82 : 94, maxWidth),
+      height: depth === 1 ? (compact ? 38 : 44) : depth === 2 ? 34 : 30
     };
   }
 
   function createItem(node, parent, depth, compact) {
-    const size = cardSize(node, compact);
-    if (depth === 1) {
-      size.width += compact ? 6 : 10;
-      size.height += 2;
-    }
     const item = {
       node,
       parent,
       depth,
       children: [],
-      size,
-      breadth: 0,
+      size: cardSize(node, compact, depth),
+      span: 0,
+      localS: 0,
       sectorStart: 0,
       sectorEnd: 0,
+      requiredAngle: 0,
+      axisAngle: 0,
       angle: 0,
       radius: 0,
       x: 0,
@@ -45,79 +53,121 @@
     return item;
   }
 
-  function computeBreadth(item, compact) {
-    const siblingGap = compact ? 18 : 24;
-    const ownBreadth = item.size.width + siblingGap;
+  function tangentialSize(item, angle) {
+    return Math.abs(Math.sin(angle)) * item.size.width
+      + Math.abs(Math.cos(angle)) * item.size.height;
+  }
+
+  function radialSize(item, angle) {
+    return Math.abs(Math.cos(angle)) * item.size.width
+      + Math.abs(Math.sin(angle)) * item.size.height;
+  }
+
+  function measureSubtree(item, axisAngle, compact) {
+    const siblingGap = compact ? 16 : 22;
+    const ownSpan = tangentialSize(item, axisAngle);
 
     if (!item.children.length) {
-      item.breadth = ownBreadth;
-      return item.breadth;
+      item.span = ownSpan;
+      return item.span;
     }
 
-    const childrenBreadth = item.children.reduce(
-      (sum, child) => sum + computeBreadth(child, compact),
+    const childrenSpan = item.children.reduce(
+      (sum, child) => sum + measureSubtree(child, axisAngle, compact),
       0
     ) + siblingGap * Math.max(0, item.children.length - 1);
 
-    item.breadth = Math.max(ownBreadth, childrenBreadth);
-    return item.breadth;
+    item.span = Math.max(ownSpan, childrenSpan);
+    return item.span;
   }
 
-  function assignAngles(item, start, end) {
-    item.sectorStart = start;
-    item.sectorEnd = end;
+  function assignLocalOffsets(item, center, compact) {
+    const siblingGap = compact ? 16 : 22;
+    item.localS = center;
+    if (!item.children.length) return;
 
-    if (!item.children.length) {
-      item.angle = (start + end) / 2;
-      return;
-    }
+    const total = item.children.reduce(
+      (sum, child) => sum + child.span,
+      0
+    ) + siblingGap * Math.max(0, item.children.length - 1);
+    let cursor = center - total / 2;
 
-    const span = end - start;
-    const padding = item.children.length > 1
-      ? Math.min(0.065, Math.max(0.012, span * 0.055))
-      : 0;
-    const usableStart = start + padding;
-    const usableEnd = end - padding;
-    const usableSpan = Math.max(0.001, usableEnd - usableStart);
-    const total = item.children.reduce((sum, child) => sum + child.breadth, 0) || 1;
-    let cursor = usableStart;
-
-    item.children.forEach((child, index) => {
-      const childSpan = usableSpan * child.breadth / total;
-      const childEnd = index === item.children.length - 1
-        ? usableEnd
-        : cursor + childSpan;
-      assignAngles(child, cursor, childEnd);
-      cursor = childEnd;
+    item.children.forEach(child => {
+      const childCenter = cursor + child.span / 2;
+      assignLocalOffsets(child, childCenter, compact);
+      cursor += child.span + siblingGap;
     });
-
-    const first = item.children[0];
-    const last = item.children[item.children.length - 1];
-    item.angle = item.depth === 1
-      ? (start + end) / 2
-      : (first.angle + last.angle) / 2;
   }
 
-  function radialExtent(item) {
-    const cosine = Math.abs(Math.cos(item.angle));
-    const sine = Math.abs(Math.sin(item.angle));
-    return cosine * item.size.width / 2 + sine * item.size.height / 2;
+  function collectLevelSizes(item, axisAngle, result = []) {
+    result[item.depth] = Math.max(
+      result[item.depth] || 0,
+      radialSize(item, axisAngle)
+    );
+    item.children.forEach(child => collectLevelSizes(child, axisAngle, result));
+    return result;
   }
 
-  function assignRadii(item, innerRadius, compact) {
-    if (!item.parent || item.parent.isVirtual) {
-      item.radius = innerRadius;
-    } else {
-      const connectorGap = compact ? 28 : 36;
-      item.radius = item.parent.radius
-        + radialExtent(item.parent)
-        + radialExtent(item)
+  function buildLevelRadii(root, innerRadius, axisAngle, compact) {
+    const levelSizes = collectLevelSizes(root, axisAngle);
+    const connectorGap = compact ? 28 : 38;
+    const minimumStep = compact ? 104 : 132;
+    const radii = [];
+    radii[root.depth] = innerRadius;
+
+    for (let depth = root.depth + 1; depth < levelSizes.length; depth += 1) {
+      const naturalStep = (levelSizes[depth - 1] || 0) / 2
+        + (levelSizes[depth] || 0) / 2
         + connectorGap;
+      radii[depth] = radii[depth - 1] + Math.max(minimumStep, naturalStep);
     }
 
+    return radii;
+  }
+
+  function bendSubtree(item, axisAngle, radii) {
+    item.axisAngle = axisAngle;
+    item.radius = radii[item.depth];
+    item.angle = axisAngle + item.localS / Math.max(1, item.radius);
     item.x = Math.cos(item.angle) * item.radius;
     item.y = Math.sin(item.angle) * item.radius;
-    item.children.forEach(child => assignRadii(child, innerRadius, compact));
+    item.children.forEach(child => bendSubtree(child, axisAngle, radii));
+  }
+
+  function angleDelta(from, to) {
+    return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  }
+
+  function requiredSectorAngle(root, compact) {
+    const padding = compact ? 6 : 9;
+    let halfAngle = 0;
+
+    function visit(item) {
+      const halfWidth = item.size.width / 2;
+      const halfHeight = item.size.height / 2;
+      const angularPadding = padding / Math.max(1, item.radius);
+      [-halfWidth, halfWidth].forEach(offsetX => {
+        [-halfHeight, halfHeight].forEach(offsetY => {
+          const cornerAngle = Math.atan2(item.y + offsetY, item.x + offsetX);
+          halfAngle = Math.max(
+            halfAngle,
+            Math.abs(angleDelta(root.axisAngle, cornerAngle)) + angularPadding
+          );
+        });
+      });
+      item.children.forEach(visit);
+    }
+
+    visit(root);
+    return Math.max(compact ? .08 : .06, halfAngle * 2);
+  }
+
+  function layoutSubtree(root, axisAngle, innerRadius, compact) {
+    measureSubtree(root, axisAngle, compact);
+    assignLocalOffsets(root, 0, compact);
+    const radii = buildLevelRadii(root, innerRadius, axisAngle, compact);
+    bendSubtree(root, axisAngle, radii);
+    root.requiredAngle = requiredSectorAngle(root, compact);
   }
 
   function flatten(item, result) {
@@ -167,37 +217,57 @@
 
     virtualRoot.children.forEach(child => {
       child.parent = virtualRoot;
-      computeBreadth(child, compact);
     });
 
-    const requiredCircumference = virtualRoot.children.reduce(
-      (sum, child) => sum + child.size.width + (compact ? 18 : 26),
-      0
-    );
-    const innerRadius = Math.max(
-      compact ? 88 : 124,
-      requiredCircumference / (TAU * .80)
-    );
-    const totalBreadth = virtualRoot.children.reduce(
-      (sum, child) => sum + child.breadth,
-      0
-    ) || 1;
+    const roots = virtualRoot.children;
+    const count = roots.length;
+    if (!count) {
+      return {
+        width,
+        height,
+        compact,
+        innerRadius: 0,
+        forest: virtualRoot,
+        nodes: [],
+        bounds: calculateBounds([])
+      };
+    }
+
     const startAngle = -Math.PI / 2 + rotation;
-    let cursor = startAngle;
+    let innerRadius = compact ? 112 : 224;
+    let angles = roots.map((_, index) => startAngle + TAU * (index + .5) / count);
 
-    virtualRoot.children.forEach((child, index) => {
-      const sector = TAU * child.breadth / totalBreadth;
-      const end = index === virtualRoot.children.length - 1
-        ? startAngle + TAU
-        : cursor + sector;
-      assignAngles(child, cursor, end);
-      cursor = end;
+    for (let pass = 0; pass < 5; pass += 1) {
+      roots.forEach((item, index) => {
+        layoutSubtree(item, angles[index], innerRadius, compact);
+      });
+
+      const required = roots.map(item => item.requiredAngle);
+      const requiredTotal = required.reduce((sum, value) => sum + value, 0);
+      const reserved = TAU * .92;
+
+      if (requiredTotal > reserved) {
+        innerRadius *= requiredTotal / reserved;
+        continue;
+      }
+
+      const gap = (TAU - requiredTotal) / count;
+      let cursor = startAngle;
+      angles = required.map(span => {
+        const center = cursor + gap / 2 + span / 2;
+        cursor += gap + span;
+        return center;
+      });
+    }
+
+    roots.forEach((item, index) => {
+      layoutSubtree(item, angles[index], innerRadius, compact);
+      item.sectorStart = angles[index] - item.requiredAngle / 2;
+      item.sectorEnd = angles[index] + item.requiredAngle / 2;
     });
-
-    virtualRoot.children.forEach(child => assignRadii(child, innerRadius, compact));
 
     const nodes = [];
-    virtualRoot.children.forEach(child => flatten(child, nodes));
+    roots.forEach(child => flatten(child, nodes));
 
     return {
       width,
