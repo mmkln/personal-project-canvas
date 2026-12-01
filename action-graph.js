@@ -4,6 +4,8 @@
   const VERSION = 3;
   const RELATION_TYPES = Object.freeze(["decomposition", "sequence", "blocking"]);
   const RELATION_TYPE_SET = new Set(RELATION_TYPES);
+  const DEPENDENCY_TYPES = new Set(["sequence", "blocking"]);
+  const RELATION_PRIORITY = Object.freeze({ decomposition: 0, sequence: 1, blocking: 2 });
   const RELATION_SEMANTICS = Object.freeze({
     decomposition: "from contains to",
     sequence: "from precedes to",
@@ -171,6 +173,34 @@
     return workspace.relations.filter(relation => relation.to === actionId && (!type || relation.type === type));
   }
 
+  function parentIdOf(workspace, actionId) {
+    return workspace.relations.find(relation => relation.type === "decomposition" && relation.to === actionId)?.from || null;
+  }
+
+  function pathExists(workspace, from, to, allowedTypes) {
+    const stack = [from];
+    const visited = new Set();
+    while (stack.length) {
+      const current = stack.pop();
+      if (current === to) return true;
+      if (visited.has(current)) continue;
+      visited.add(current);
+      workspace.relations.forEach(relation => {
+        if (allowedTypes.has(relation.type) && relation.from === current) stack.push(relation.to);
+      });
+    }
+    return false;
+  }
+
+  function isAncestor(workspace, ancestorId, descendantId) {
+    return ancestorId !== descendantId
+      && pathExists(workspace, ancestorId, descendantId, new Set(["decomposition"]));
+  }
+
+  function deny(code, reason, conflict = null) {
+    return { allowed: false, code, reason, conflict };
+  }
+
   function blockersOf(workspace, actionId, options = {}) {
     const activeOnly = options.activeOnly !== false;
     return relationsTo(workspace, actionId, "blocking")
@@ -178,8 +208,16 @@
       .filter(action => action && (!activeOnly || action.status !== "completed"));
   }
 
+  function prerequisitesOf(workspace, actionId, options = {}) {
+    const activeOnly = options.activeOnly !== false;
+    return workspace.relations
+      .filter(relation => relation.to === actionId && DEPENDENCY_TYPES.has(relation.type))
+      .map(relation => actionById(workspace, relation.from))
+      .filter(action => action && (!activeOnly || action.status !== "completed"));
+  }
+
   function isBlocked(workspace, actionId) {
-    return blockersOf(workspace, actionId).length > 0;
+    return prerequisitesOf(workspace, actionId).length > 0;
   }
 
   function addAction(workspace, input = {}) {
@@ -210,31 +248,81 @@
   }
 
   function wouldCreateCycle(workspace, candidate) {
-    const stack = [candidate.to];
-    const visited = new Set();
-    while (stack.length) {
-      const current = stack.pop();
-      if (current === candidate.from) return true;
-      if (visited.has(current)) continue;
-      visited.add(current);
-      workspace.relations.forEach(relation => {
-        if (relation.type === candidate.type && relation.from === current) stack.push(relation.to);
-      });
+    const allowedTypes = DEPENDENCY_TYPES.has(candidate.type)
+      ? DEPENDENCY_TYPES
+      : new Set([candidate.type]);
+    return pathExists(workspace, candidate.to, candidate.from, allowedTypes);
+  }
+
+  function canAddRelation(workspace, input) {
+    const relation = normalizeRelation(input);
+    const { type, from, to } = relation;
+
+    if (!actionById(workspace, from) || !actionById(workspace, to)) {
+      return deny("missing_action", "Один із екшенів не існує");
     }
-    return false;
+    if (from === to) return deny("self_relation", "Екшен не може залежати сам від себе");
+
+    const duplicate = workspace.relations.find(existing => existing.type === type && existing.from === from && existing.to === to);
+    if (duplicate) return { allowed: true, duplicate };
+
+    const samePair = workspace.relations.find(existing => existing.from === from && existing.to === to);
+    if (samePair) {
+      return deny("relation_conflict", `Між цими екшенами вже існує ${samePair.type}`, samePair);
+    }
+
+    if (type === "decomposition") {
+      const existingParent = workspace.relations.find(existing => existing.type === "decomposition" && existing.to === to);
+      if (existingParent) return deny("multiple_parents", "Екшен уже має батьківський екшен", existingParent);
+      if (wouldCreateCycle(workspace, relation)) {
+        return deny("decomposition_cycle", "Цей зв’язок створює цикл декомпозиції");
+      }
+
+      const proposedWorkspace = { ...workspace, relations: [...workspace.relations, relation] };
+      const temporalConflict = workspace.relations.find(existing => {
+        if (!DEPENDENCY_TYPES.has(existing.type)) return false;
+        const wasInvalid = isAncestor(workspace, existing.from, existing.to) || isAncestor(workspace, existing.to, existing.from);
+        const becomesInvalid = isAncestor(proposedWorkspace, existing.from, existing.to) || isAncestor(proposedWorkspace, existing.to, existing.from);
+        return !wasInvalid && becomesInvalid;
+      });
+      if (temporalConflict) {
+        return deny("reparent_dependency_conflict", "Нове вкладення суперечить наявній часовій залежності", temporalConflict);
+      }
+    }
+
+    if (DEPENDENCY_TYPES.has(type)) {
+      if (isAncestor(workspace, from, to) || isAncestor(workspace, to, from)) {
+        return deny("ancestor_dependency", "Предок і нащадок не можуть мати часову залежність");
+      }
+      if (wouldCreateCycle(workspace, relation)) {
+        return deny("dependency_cycle", "Цей зв’язок створює цикл залежностей");
+      }
+    }
+
+    if (type === "sequence") {
+      if (parentIdOf(workspace, from) !== parentIdOf(workspace, to)) {
+        return deny("different_parents", "Послідовність можна створювати лише між екшенами одного рівня");
+      }
+      const outgoing = workspace.relations.find(existing => existing.type === "sequence" && existing.from === from);
+      if (outgoing) return deny("multiple_successors", "Екшен уже має наступний екшен", outgoing);
+      const incoming = workspace.relations.find(existing => existing.type === "sequence" && existing.to === to);
+      if (incoming) return deny("multiple_predecessors", "Екшен уже має попередній екшен", incoming);
+    }
+
+    return { allowed: true, relation };
   }
 
   function addRelation(workspace, input) {
-    const relation = normalizeRelation(input);
-    if (!actionById(workspace, relation.from) || !actionById(workspace, relation.to)) {
-      throw new Error("Relation endpoints must exist");
+    const result = canAddRelation(workspace, input);
+    if (!result.allowed) {
+      const error = new Error(result.reason);
+      error.code = result.code;
+      error.conflict = result.conflict;
+      throw error;
     }
-    if (relation.from === relation.to) throw new Error("Action cannot relate to itself");
-    const duplicate = workspace.relations.find(existing => existing.type === relation.type && existing.from === relation.from && existing.to === relation.to);
-    if (duplicate) return duplicate;
-    if (wouldCreateCycle(workspace, relation)) throw new Error("Relation creates a cycle");
-    workspace.relations.push(relation);
-    return relation;
+    if (result.duplicate) return result.duplicate;
+    workspace.relations.push(result.relation);
+    return result.relation;
   }
 
   function updateRelation(workspace, relationId, patch = {}) {
@@ -255,6 +343,32 @@
     workspace.relations = workspace.relations.filter(relation => relation.id !== relationId);
   }
 
+  function partitionRelations(workspaceSource) {
+    const workspace = normalizeWorkspace(workspaceSource);
+    const draft = { ...workspace, relations: [] };
+    const issues = [];
+    [...workspace.relations]
+      .sort((a, b) => RELATION_PRIORITY[a.type] - RELATION_PRIORITY[b.type] || a.order - b.order)
+      .forEach(relation => {
+        const result = canAddRelation(draft, relation);
+        if (result.allowed) {
+          if (!result.duplicate) draft.relations.push(result.relation);
+        } else {
+          issues.push({ relation, code: result.code, reason: result.reason, conflict: result.conflict });
+        }
+      });
+    return { workspace: draft, issues };
+  }
+
+  function validateGraph(workspaceSource) {
+    return partitionRelations(workspaceSource).issues;
+  }
+
+  function repairGraph(workspaceSource) {
+    const result = partitionRelations(workspaceSource);
+    return { graph: result.workspace, removed: result.issues };
+  }
+
   window.ActionGraph = {
     VERSION,
     RELATION_TYPES,
@@ -265,7 +379,10 @@
     actionById,
     relationsFrom,
     relationsTo,
+    parentIdOf,
+    isAncestor,
     blockersOf,
+    prerequisitesOf,
     isBlocked,
     deriveChildColor,
     addAction,
@@ -274,6 +391,9 @@
     addRelation,
     updateRelation,
     removeRelation,
-    wouldCreateCycle
+    wouldCreateCycle,
+    canAddRelation,
+    validateGraph,
+    repairGraph
   };
 })();

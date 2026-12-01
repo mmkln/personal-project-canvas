@@ -340,7 +340,8 @@
 
     function pushRelation(input) {
       const previous = baseRelations.get(relationKey(input.type, input.from, input.to));
-      relations.push(ActionGraph.normalizeRelation({ ...previous, ...input, id: previous?.id || input.id }));
+      const relation = ActionGraph.normalizeRelation({ ...previous, ...input, id: previous?.id || input.id });
+      return ActionGraph.addRelation({ actions, relations }, relation);
     }
 
     function visit(node, parentId = null, order = 0) {
@@ -544,9 +545,29 @@
     return workspace;
   }
 
+  function migrateRelationRules(graphSource) {
+    const graph = ActionGraph.normalizeWorkspace(graphSource);
+    const rulesVersion = numberOr(graph.viewState?.relationRulesVersion, 0);
+    if (rulesVersion >= 1) return { graph, removed: [], changed: false };
+
+    const repaired = ActionGraph.repairGraph(graph);
+    repaired.graph.viewState = {
+      ...(repaired.graph.viewState || {}),
+      relationRulesVersion: 1
+    };
+    return { graph: repaired.graph, removed: repaired.removed, changed: true };
+  }
+
   async function saveGraph(graphSource) {
     if (!window.ActionGraph) throw new Error("ActionGraph must be loaded before WorkspaceStore");
     const normalized = ActionGraph.normalizeWorkspace(graphSource);
+    const issues = ActionGraph.validateGraph(normalized);
+    if (issues.length) {
+      const error = new Error(issues[0].reason);
+      error.code = "invalid_graph";
+      error.issues = issues;
+      throw error;
+    }
     graphCache = normalized;
     await writeShared(STORAGE_KEY, normalized);
     return normalized;
@@ -556,7 +577,9 @@
     if (graphCache) return graphCache;
     const storedGraph = await readShared(STORAGE_KEY) || readLocal(STORAGE_KEY);
     if (storedGraph?.version === 3 && Array.isArray(storedGraph.actions)) {
-      graphCache = ActionGraph.normalizeWorkspace(storedGraph);
+      const migration = migrateRelationRules(storedGraph);
+      graphCache = migration.graph;
+      if (migration.changed) await writeShared(STORAGE_KEY, graphCache);
       return graphCache;
     }
 
@@ -587,7 +610,7 @@
     }
 
     attachLegacyTimelines(workspace.root, legacyBranches);
-    graphCache = legacyWorkspaceToGraph(workspace);
+    graphCache = migrateRelationRules(legacyWorkspaceToGraph(workspace)).graph;
     await writeShared(STORAGE_KEY, graphCache);
     return graphCache;
   }

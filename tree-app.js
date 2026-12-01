@@ -400,10 +400,17 @@
   function scheduleSave() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
-      workspace = await WorkspaceStore.save(workspace);
-      graph = await WorkspaceStore.loadGraph();
+      try {
+        workspace = await WorkspaceStore.save(workspace);
+        graph = await WorkspaceStore.loadGraph();
+      } catch (error) {
+        graph = await WorkspaceStore.loadGraph();
+        workspace = WorkspaceStore.graphToLegacyWorkspace(graph);
+        console.warn(error.message || "Нелогічний зв’язок");
+      }
       branchState = WorkspaceStore.toBranchState(workspace);
       branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+      if (selectedId && !branchById.has(selectedId)) selectedId = null;
       rebuildScene();
       updateInspector();
     }, 160);

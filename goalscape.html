@@ -945,8 +945,19 @@
         ui.saveStatus.textContent = "Зберігаю…";
         ui.saveStatus.classList.add("visible");
         saveTimer = setTimeout(async () => {
-          await WorkspaceStore.save(state);
-          ui.saveStatus.textContent = "Збережено";
+          try {
+            await WorkspaceStore.save(state);
+            ui.saveStatus.textContent = "Збережено";
+          } catch (error) {
+            state = normalizeState(await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій час — main" }));
+            if (!findNode(focusId)) focusId = state.root.id;
+            if (!findNode(selectedId)) selectedId = focusId;
+            ui.saveStatus.textContent = "Не збережено";
+            showToast(error.message || "Нелогічний зв’язок");
+            renderInspector();
+            updateCanvasActions();
+            draw();
+          }
           setTimeout(() => ui.saveStatus.classList.remove("visible"), 650);
         }, 130);
       }

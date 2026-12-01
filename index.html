@@ -1011,10 +1011,20 @@
         ui.saveStatus.textContent = "Зберігаю…";
         ui.saveStatus.classList.add("saving");
         saveTimer = setTimeout(async () => {
-          workspaceState = WorkspaceStore.applyBranchState(workspaceState, state);
-          await WorkspaceStore.save(workspaceState);
-          ui.saveStatus.textContent = "Збережено";
-          ui.saveStatus.classList.remove("saving");
+          try {
+            workspaceState = WorkspaceStore.applyBranchState(workspaceState, state);
+            await WorkspaceStore.save(workspaceState);
+            ui.saveStatus.textContent = "Збережено";
+          } catch (error) {
+            workspaceState = await WorkspaceStore.load();
+            state = normalizeState(WorkspaceStore.toBranchState(workspaceState));
+            ui.saveStatus.textContent = "Не збережено";
+            showToast(error.message || "Нелогічний зв’язок");
+            refreshInspector();
+            draw();
+          } finally {
+            ui.saveStatus.classList.remove("saving");
+          }
         }, 120);
       }
 
