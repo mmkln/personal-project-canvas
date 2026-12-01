@@ -564,17 +564,6 @@
         });
       }
 
-      function drawRoot() {
-        ctx.save();
-        ctx.shadowColor = "rgba(42,52,72,.18)";
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = workspace.root.color;
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, compactLayout ? 5 : 6, 0, TAU);
-        ctx.fill();
-        ctx.restore();
-      }
-
       function draw() {
         ctx.clearRect(0, 0, cssWidth, cssHeight);
         if (!layout.length) return;
@@ -584,7 +573,6 @@
         drawGuideRings(depthCount);
         layout.forEach(item => drawConnector(item, related));
         [...layout].sort((a, b) => a.depth - b.depth).forEach(item => drawCard(item, related));
-        drawRoot();
       }
 
       function hitAt(x, y) {
