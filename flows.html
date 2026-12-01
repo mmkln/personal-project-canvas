@@ -370,14 +370,17 @@
         const bottomMargin = clamp(cssHeight * .035, 30, 58);
         const left = 58;
         const right = Math.max(left + 180, cssWidth - 48);
-        const gap = clamp(cssHeight * .008, 5, 11);
+        const plotHeight = Math.max(80, cssHeight - topMargin - bottomMargin);
+        const gap = Math.min(3, Math.max(1, plotHeight / Math.max(1, leaves.length) * .06));
         const totalGap = Math.max(0, leaves.length - 1) * gap;
-        const available = Math.max(220, cssHeight - topMargin - bottomMargin - totalGap);
+        const available = Math.max(1, plotHeight - totalGap);
         const totalMass = leaves.reduce((sum, leaf) => sum + globalWeightById.get(leaf.id), 0) || 1;
+        const minimumLeafHeight = Math.min(5, available / Math.max(1, leaves.length) * .4);
+        const weightedHeight = Math.max(0, available - minimumLeafHeight * leaves.length);
         let cursor = topMargin;
 
         leaves.forEach((leaf, index) => {
-          const height = available * globalWeightById.get(leaf.id) / totalMass;
+          const height = minimumLeafHeight + weightedHeight * globalWeightById.get(leaf.id) / totalMass;
           const bottom = index === leaves.length - 1 ? cssHeight - bottomMargin : cursor + height;
           intervalById.set(leaf.id, { top: cursor, bottom });
           cursor = bottom + gap;
@@ -398,7 +401,7 @@
         workspace.root.children.forEach(resolveInterval);
 
         const plotWidth = right - left;
-        const rootHeight = Math.min(320, Math.max(130, (cssHeight - topMargin - bottomMargin) * .28));
+        const rootHeight = Math.min(460, Math.max(220, plotHeight * .46));
         const rootCenter = cssHeight * .5;
         const rootSource = { top: rootCenter - rootHeight / 2, bottom: rootCenter + rootHeight / 2 };
 
@@ -412,14 +415,21 @@
           const sourceContainer = parentItem
             ? parentItem.target
             : rootSource;
-          const total = children.reduce((sum, child) => sum + Math.max(.001, child.weight), 0) || 1;
+          const childrenLayout = children.map(node => {
+            const target = intervalById.get(node.id);
+            return {
+              node,
+              target,
+              span: Math.max(1, target.bottom - target.top)
+            };
+          });
+          const totalSpan = childrenLayout.reduce((sum, child) => sum + child.span, 0) || 1;
           let sourceCursor = sourceContainer.top;
 
-          children.forEach((node, index) => {
-            const sourceBottom = index === children.length - 1
+          childrenLayout.forEach(({ node, target, span }, index) => {
+            const sourceBottom = index === childrenLayout.length - 1
               ? sourceContainer.bottom
-              : sourceCursor + (sourceContainer.bottom - sourceContainer.top) * Math.max(.001, node.weight) / total;
-            const target = intervalById.get(node.id);
+              : sourceCursor + (sourceContainer.bottom - sourceContainer.top) * span / totalSpan;
             const branch = branchById.get(node.id);
             const completed = !node.children.length && branch?.end != null;
             const startX = parentItem ? parentItem.endX : left;
@@ -436,8 +446,7 @@
               target,
               startX,
               endX,
-              completed,
-              phase: ((index + 1) * 1.47 + depth * .62) % (Math.PI * 2)
+              completed
             };
 
             layout.push(item);
@@ -479,11 +488,10 @@
       }
 
       function sectionAt(item, t) {
-        const morph = smooth(clamp(t / .72, 0, 1));
-        const wave = Math.sin(Math.PI * t) * Math.sin(item.phase) * Math.min(12, (item.target.bottom - item.target.top) * .06);
+        const morph = smooth(clamp(t / .82, 0, 1));
         return {
-          top: lerp(item.source.top, item.target.top, morph) + wave,
-          bottom: lerp(item.source.bottom, item.target.bottom, morph) + wave,
+          top: lerp(item.source.top, item.target.top, morph),
+          bottom: lerp(item.source.bottom, item.target.bottom, morph),
           x: lerp(item.startX, item.endX, t)
         };
       }
@@ -502,6 +510,22 @@
         top.slice(1).forEach(point => path.lineTo(point.x, point.y));
         [...bottom].reverse().forEach(point => path.lineTo(point.x, point.y));
         path.closePath();
+        return path;
+      }
+
+      function bandOutlinePath(item) {
+        const steps = 28;
+        const path = new Path2D();
+        for (let i = 0; i <= steps; i++) {
+          const section = sectionAt(item, i / steps);
+          if (i === 0) path.moveTo(section.x, section.top);
+          else path.lineTo(section.x, section.top);
+        }
+        for (let i = 0; i <= steps; i++) {
+          const section = sectionAt(item, i / steps);
+          if (i === 0) path.moveTo(section.x, section.bottom);
+          else path.lineTo(section.x, section.bottom);
+        }
         return path;
       }
 
@@ -529,6 +553,7 @@
         const progress = nodeProgress(item.node) / 100;
         const path = bandPath(item);
         const progressPath = bandPath(item, progress);
+        const outlinePath = bandOutlinePath(item);
         const mainAlpha = focused ? (mode === "progress" ? .30 : .72) : .10;
         const progressAlpha = focused ? (mode === "progress" ? .92 : .80) : .13;
 
@@ -547,10 +572,10 @@
         ctx.strokeStyle = selected
           ? rgba(item.node.color, .96)
           : focused
-            ? "rgba(32,32,30,.50)"
-            : "rgba(32,32,30,.11)";
+            ? rgba(item.node.color, .64)
+            : rgba(item.node.color, .14);
         ctx.lineWidth = selected ? 2.2 : 1.05;
-        ctx.stroke(path);
+        ctx.stroke(outlinePath);
         ctx.restore();
 
         hits.push({ id: item.node.id, path });
@@ -611,8 +636,8 @@
         if (!layout.length) return;
         hits = [];
         const related = relatedIds(selectedId || hoveredId);
-        [...layout].sort((a, b) => a.depth - b.depth).forEach(item => drawBoundary(item, related));
         drawGrid();
+        [...layout].sort((a, b) => a.depth - b.depth).forEach(item => drawBoundary(item, related));
         drawLabels(related);
         drawEnds();
       }
@@ -622,6 +647,14 @@
           if (ctx.isPointInPath(hits[i].path, x, y)) return hits[i].id;
         }
         return null;
+      }
+
+      function canvasPoint(event) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: (event.clientX - rect.left) * canvas.width / rect.width,
+          y: (event.clientY - rect.top) * canvas.height / rect.height
+        };
       }
 
       function pathFor(node) {
@@ -666,9 +699,18 @@
       function scheduleSave() {
         clearTimeout(saveTimer);
         saveTimer = setTimeout(async () => {
-          workspace = await WorkspaceStore.save(workspace);
+          try {
+            workspace = await WorkspaceStore.save(workspace);
+          } catch (error) {
+            workspace = await WorkspaceStore.load({ duration: 12, timelineLabel: "Мій простір" });
+            console.warn(error.message || "Нелогічний зв’язок");
+          }
           branchState = WorkspaceStore.toBranchState(workspace);
           branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+          if (selectedId && !branchById.has(selectedId)) selectedId = null;
+          rebuildLayout();
+          updateInspector();
+          draw();
         }, 160);
       }
 
@@ -715,8 +757,8 @@
       });
 
       canvas.addEventListener("pointermove", event => {
-        const rect = canvas.getBoundingClientRect();
-        const id = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+        const point = canvasPoint(event);
+        const id = hitAt(point.x, point.y);
         if (id !== hoveredId) {
           hoveredId = id;
           draw();
@@ -730,8 +772,8 @@
       });
 
       canvas.addEventListener("click", event => {
-        const rect = canvas.getBoundingClientRect();
-        selectedId = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+        const point = canvasPoint(event);
+        selectedId = hitAt(point.x, point.y);
         updateInspector();
         draw();
       });
