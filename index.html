@@ -812,7 +812,7 @@
 
         <form class="form" id="projectForm" autocomplete="off">
           <div class="field">
-            <label for="projectName">Назва гілки</label>
+            <label for="projectName">Назва Action</label>
             <input id="projectName" type="text" maxlength="28" />
           </div>
           <div class="field">
@@ -937,16 +937,35 @@
       function normalizeState(source) {
         const rawBranches = Array.isArray(source?.branches) ? source.branches : Array.isArray(source?.projects) ? source.projects : [];
         const branches = rawBranches.map((branch, index) => {
+          const rawActions = Array.isArray(branch.actions) && branch.actions.length ? branch.actions : [branch];
+          const actions = rawActions.map((action, actionIndex) => ({
+            id: action.id || uid("action"),
+            name: action.name || `Екшен ${actionIndex + 1}`,
+            result: action.result || "Результат",
+            color: action.color || branch.color || "#6e5ce6",
+            progress: Number(action.progress) || 0,
+            status: action.status || "active",
+            parentActionId: Object.prototype.hasOwnProperty.call(action, "parentActionId") ? action.parentActionId || null : branch.parentActionId || null,
+            start: Number.isFinite(Number(action.start)) ? Number(action.start) : Number(branch.start) || 0,
+            end: action.end == null || action.end === "" ? null : Number(action.end),
+            lane: Number(action.lane) || Number(branch.lane) || (index % 2 ? 1 : -1),
+            mergeTargetId: action.mergeTargetId || null
+          }));
+          const head = actions[0];
+          const tail = actions[actions.length - 1];
           return {
             ...branch,
-            id: branch.id || uid("branch"),
-            name: branch.name || `Гілка ${index + 1}`,
-            result: branch.result || "Результат",
-            start: Number(branch.start) || 0,
-            end: branch.end == null || branch.end === "" ? null : Number(branch.end),
+            id: branch.id || head.id,
+            name: head.name,
+            result: head.result,
+            color: head.color,
+            start: head.start,
+            end: tail.end,
             parentId: branch.parentId || null,
+            parentActionId: branch.parentActionId || head.parentActionId || null,
             mergeTargetId: Object.prototype.hasOwnProperty.call(branch, "mergeTargetId") ? branch.mergeTargetId || null : branch.parentId || null,
-            lane: Number(branch.lane) || (index % 2 ? 1 : -1)
+            lane: Number(branch.lane) || head.lane,
+            actions
           };
         });
         const ids = new Set(branches.map(branch => branch.id));
@@ -973,6 +992,7 @@
         ui.saveStatus.classList.add("saving");
         saveTimer = setTimeout(async () => {
           try {
+            state.projects.forEach(syncBranchToActions);
             graph = GraphProjections.applyBranches(graph, state);
             graph = await WorkspaceStore.saveGraph(graph);
             ui.saveStatus.textContent = "Збережено";
@@ -1464,7 +1484,7 @@
 
       function strokeBranch(rendered) {
         const project = rendered.project;
-        const isSelected = (selected?.type === "project" || selected?.type === "handle") && selected.projectId === project.id;
+        const isSelected = selected?.projectId === project.id;
         ctx.save();
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
@@ -1485,48 +1505,6 @@
         ctx.restore();
       }
 
-      function drawSequenceRelations(renderedBranches) {
-        const byId = new Map(renderedBranches.map(rendered => [rendered.project.id, rendered]));
-        const relations = graph?.relations?.filter(relation => relation.type === "sequence") || [];
-        relations.forEach(relation => {
-          const source = byId.get(relation.from);
-          const target = byId.get(relation.to);
-          if (!source || !target) return;
-          const sourceX = clamp(target.startRailX - 22, source.startRailX, Math.max(source.startRailX, source.endRailX));
-          const from = pointOnBranchAtX(source, sourceX) || source.endPoint;
-          const to = { x: target.startRailX, y: target.labelPoint.y };
-          const forward = to.x > from.x + 18;
-          const bend = forward ? Math.min(56, (to.x - from.x) * .45) : 34;
-          const lift = forward ? 0 : (from.y <= geometry.mainY ? -28 : 28);
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(from.x, from.y);
-          ctx.bezierCurveTo(
-            from.x + bend, from.y + lift,
-            to.x - bend, to.y + lift,
-            to.x, to.y
-          );
-          ctx.setLineDash([4, 5]);
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = "rgba(74, 74, 82, .54)";
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          const angle = Math.atan2(to.y - (to.y + lift), to.x - (to.x - bend));
-          ctx.translate(to.x, to.y);
-          ctx.rotate(angle);
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(-7, -3.5);
-          ctx.lineTo(-7, 3.5);
-          ctx.closePath();
-          ctx.fillStyle = "rgba(74, 74, 82, .72)";
-          ctx.fill();
-          ctx.restore();
-        });
-      }
-
       function drawBranchDetails(rendered, layout) {
         const project = rendered.project;
         const parent = parentBranch(project);
@@ -1540,46 +1518,55 @@
 
         const railY = rendered.labelPoint.y;
         const outerDirection = railY < geometry.mainY ? -1 : 1;
-        let badgeY = railY + outerDirection * 28;
         const nameFont = "650 11px Inter, system-ui, sans-serif";
-        const displayName = project.name.length > 28 ? `${project.name.slice(0, 27)}…` : project.name;
-        ctx.font = nameFont;
-        const nameW = ctx.measureText(displayName).width + 16;
-        let nameX = clamp(rendered.labelPoint.x - 8, 12, cssWidth - nameW - 12);
         const overlappingBox = rect => geometry.labelBoxes.find(box => !(
           rect.x + rect.w < box.x || box.x + box.w < rect.x ||
           rect.y + rect.h < box.y || box.y + box.h < rect.y
         ));
-        let labelRect = { x: nameX - 4, y: badgeY - 15, w: nameW + 8, h: 30 };
-        for (let attempt = 0; attempt < 6; attempt++) {
-          const overlap = overlappingBox(labelRect);
-          if (!overlap) break;
-          const horizontalLimit = Math.min(cssWidth - nameW - 12, (rendered.segments[0]?.x2 ?? cssWidth) - nameW);
-          const shiftedX = overlap.x + overlap.w + 12;
-          if (shiftedX <= horizontalLimit) {
-            nameX = shiftedX;
-            labelRect = { ...labelRect, x: nameX - 4 };
-          } else {
-            badgeY = clamp(badgeY + outerDirection * 27, 20, cssHeight - 20);
-            labelRect = { ...labelRect, y: badgeY - 15 };
-          }
-        }
-        geometry.labelBoxes.push(labelRect);
-        const nameBox = pill(displayName, nameX, badgeY, `${project.color}14`, { font: nameFont, height: 23, padX: 8, radius: 7, shadow: false, textColor: project.color });
+        (project.actions || [project]).forEach((action, index) => {
+          const desiredX = index === 0 ? rendered.startRailX : timeX(action.start);
+          const nodeX = clamp(desiredX, rendered.startRailX, Math.max(rendered.startRailX, rendered.endRailX));
+          const point = pointOnBranchAtX(rendered, nodeX) || { x: nodeX, y: railY };
+          const actionSelected = selected?.actionId === action.id || (!selected?.actionId && selected?.projectId === project.id && index === 0);
+          circle(point.x, point.y, 4.8, action.color || project.color, actionSelected);
 
-        ctx.save();
-        ctx.strokeStyle = `${project.color}55`;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(rendered.labelPoint.x + 5, railY + outerDirection * 7);
-        ctx.lineTo(rendered.labelPoint.x + 5, badgeY - outerDirection * 12);
-        ctx.stroke();
-        ctx.restore();
+          const displayName = action.name.length > 28 ? `${action.name.slice(0, 27)}…` : action.name;
+          ctx.font = nameFont;
+          const nameW = ctx.measureText(displayName).width + 16;
+          let badgeY = point.y + outerDirection * 28;
+          let nameX = clamp(point.x - 8, 12, cssWidth - nameW - 12);
+          let labelRect = { x: nameX - 4, y: badgeY - 15, w: nameW + 8, h: 30 };
+          for (let attempt = 0; attempt < 7; attempt++) {
+            const overlap = overlappingBox(labelRect);
+            if (!overlap) break;
+            const nextY = clamp(badgeY + outerDirection * 24, 20, cssHeight - 20);
+            if (nextY !== badgeY) {
+              badgeY = nextY;
+              labelRect = { ...labelRect, y: badgeY - 15 };
+            } else {
+              nameX = clamp(overlap.x + overlap.w + 10, 12, cssWidth - nameW - 12);
+              labelRect = { ...labelRect, x: nameX - 4 };
+            }
+          }
+          geometry.labelBoxes.push(labelRect);
+          const actionColor = action.color || project.color;
+          const nameBox = pill(displayName, nameX, badgeY, `${actionColor}14`, {
+            font: nameFont, height: 23, padX: 8, radius: 7, shadow: false, textColor: actionColor
+          });
+          ctx.save();
+          ctx.strokeStyle = `${actionColor}55`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(point.x, point.y + outerDirection * 7);
+          ctx.lineTo(point.x, badgeY - outerDirection * 12);
+          ctx.stroke();
+          ctx.restore();
+          geometry.hits.push({ type: "action", projectId: project.id, actionId: action.id, field: "name", rect: nameBox, x: point.x, y: point.y });
+        });
 
         rendered.segments.forEach(segment => {
           if (segment.x2 - segment.x1 > 12) geometry.hits.push({ type: "branch", projectId: project.id, x1: segment.x1, x2: segment.x2, y: segment.y, radius: 18 });
         });
-        geometry.hits.push({ type: "project", projectId: project.id, field: "name", rect: nameBox });
         geometry.hits.push({ type: "handle", projectId: project.id, kind: "start", x: rendered.startPoint.x, y: rendered.startPoint.y, radius: 18 });
         geometry.hits.push({ type: "handle", projectId: project.id, kind: "end", x: rendered.endPoint.x, y: rendered.endPoint.y, radius: 18 });
 
@@ -1605,7 +1592,6 @@
         const ordered = [...state.projects].sort((a, b) => branchDepth(a) - branchDepth(b) || Math.abs(a.lane) - Math.abs(b.lane));
         const renderedBranches = ordered.map(project => buildBranchGeometry(project, laneLayout)).filter(Boolean);
         renderedBranches.forEach(strokeBranch);
-        drawSequenceRelations(renderedBranches);
         renderedBranches.forEach(rendered => drawBranchDetails(rendered, laneLayout));
         if (hover?.type === "main-add") drawAddControl(hover.x, geometry.mainY, "#0071e3");
         positionCanvasToolbar();
@@ -1632,6 +1618,46 @@
       }
 
       function projectById(id) { return state.projects.find(p => p.id === id); }
+
+      function actionById(actionId) {
+        for (const branch of state.projects) {
+          const action = branch.actions?.find(item => item.id === actionId);
+          if (action) return action;
+        }
+        return null;
+      }
+
+      function branchForAction(actionId) {
+        return state.projects.find(branch => branch.actions?.some(action => action.id === actionId)) || null;
+      }
+
+      function selectedAction() {
+        const branch = projectById(selected?.projectId);
+        if (!branch) return null;
+        return actionById(selected?.actionId) || branch.actions?.[0] || null;
+      }
+
+      function syncBranchToActions(branch) {
+        if (!branch?.actions?.length) return;
+        const head = branch.actions[0];
+        const tail = branch.actions[branch.actions.length - 1];
+        head.name = branch.name = head.name || branch.name;
+        head.result = branch.result = head.result || branch.result;
+        head.color = branch.color;
+        head.start = branch.start;
+        head.lane = branch.lane;
+        head.parentActionId = branch.parentActionId || null;
+        tail.end = branch.end;
+        tail.mergeTargetId = projectById(branch.mergeTargetId)?.actions?.at(-1)?.id || null;
+        branch.actions.forEach(action => { action.lane = branch.lane; });
+      }
+
+      function actionAtTime(branch, time) {
+        return [...(branch?.actions || [])]
+          .sort((a, b) => a.start - b.start)
+          .filter(action => action.start <= time + .001)
+          .at(-1) || branch?.actions?.[0] || null;
+      }
 
       function descendantIds(rootId, includeRoot = false) {
         const ids = new Set(includeRoot ? [rootId] : []);
@@ -1749,8 +1775,9 @@
 
       function selectionAnchor() {
         if (!selected) return null;
-        if (selected.type === "project" || selected.type === "handle") {
-          const labelHit = geometry.hits.find(hit => hit.type === "project" && hit.projectId === selected.projectId && hit.field === "name");
+        if (selected.type === "action" || selected.type === "project" || selected.type === "handle") {
+          const actionId = selected.actionId || projectById(selected.projectId)?.actions?.[0]?.id;
+          const labelHit = geometry.hits.find(hit => hit.type === "action" && hit.actionId === actionId && hit.field === "name");
           if (labelHit?.rect) return { x: labelHit.rect.x + labelHit.rect.w / 2, y: labelHit.rect.y, height: labelHit.rect.h };
         }
         return null;
@@ -1792,7 +1819,7 @@
             ? "Відкрита гілка · перетягніть на main або іншу гілку, щоб завершити"
             : "Злиття · перетягніть на main або іншу гілку";
         }
-        if (hit.type === "project") return hit.field === "result" ? "Подвійний клік — змінити результат" : "Подвійний клік — перейменувати";
+        if (hit.type === "action") return "Action у послідовності · подвійний клік — перейменувати";
         return "";
       }
 
@@ -1816,13 +1843,15 @@
           const hit = geometry.hits.find(item => item.type === "main-label");
           return hit ? { type: "main-label", field: "timelineLabel", value: state.timelineLabel, anchor: hit.rect } : null;
         }
-        if (target.type === "project" || target.type === "handle") {
+        if (target.type === "action" || target.type === "project" || target.type === "handle") {
           const project = projectById(target.projectId);
           if (!project) return null;
+          const action = actionById(target.actionId) || project.actions?.[0];
+          if (!action) return null;
           const field = target.field === "result" ? "result" : "name";
-          const hit = geometry.hits.find(item => item.type === "project" && item.projectId === project.id && item.field === field);
+          const hit = geometry.hits.find(item => item.type === "action" && item.actionId === action.id && item.field === "name");
           if (!hit) return null;
-          return { type: "project", projectId: project.id, field, value: project[field], anchor: hit.rect };
+          return { type: "action", projectId: project.id, actionId: action.id, field, value: action[field], anchor: hit.rect };
         }
         return null;
       }
@@ -1831,9 +1860,13 @@
         if (!inlineTarget) return;
         const safe = value.trimStart();
         if (inlineTarget.type === "main-label") state.timelineLabel = safe || "Мій час — main";
-        if (inlineTarget.type === "project") {
-          const project = projectById(inlineTarget.projectId);
-          if (project) project[inlineTarget.field] = safe || (inlineTarget.field === "result" ? "Результат" : "Без назви");
+        if (inlineTarget.type === "action") {
+          const action = actionById(inlineTarget.actionId);
+          if (action) {
+            action[inlineTarget.field] = safe || (inlineTarget.field === "result" ? "Результат" : "Без назви");
+            const branch = branchForAction(action.id);
+            if (branch?.actions?.[0]?.id === action.id) branch[inlineTarget.field] = action[inlineTarget.field];
+          }
         }
         scheduleSave();
         refreshInspector();
@@ -1861,9 +1894,9 @@
         const target = inlineTarget;
         if (!commit) {
           if (target.type === "main-label") state.timelineLabel = target.original;
-          if (target.type === "project") {
-            const project = projectById(target.projectId);
-            if (project) project[target.field] = target.original;
+          if (target.type === "action") {
+            const action = actionById(target.actionId);
+            if (action) action[target.field] = target.original;
           }
         }
         inlineTarget = null;
@@ -1875,16 +1908,17 @@
 
       function refreshInspector() {
         ui.workspace.classList.toggle("has-inspector", Boolean(selected) && inspectorOpen);
-        ui.projectForm.classList.toggle("active", selected?.type === "project" || selected?.type === "handle");
+        ui.projectForm.classList.toggle("active", selected?.type === "action" || selected?.type === "project" || selected?.type === "handle");
         ui.remove.disabled = !selected;
         ui.addNext.disabled = !selected?.projectId;
 
-        if (selected?.type === "project" || selected?.type === "handle") {
+        if (selected?.type === "action" || selected?.type === "project" || selected?.type === "handle") {
           const project = projectById(selected.projectId);
           if (!project) return select(null);
-          ui.projectName.value = project.name;
-          ui.projectResult.value = project.result;
-          ui.projectColor.value = project.color;
+          const action = selectedAction();
+          ui.projectName.value = action?.name || project.name;
+          ui.projectResult.value = action?.result || project.result;
+          ui.projectColor.value = action?.color || project.color;
           const { source, target, span } = connectionLimits(project);
           populateConnectionOptions(project);
           ui.projectStart.min = source.min;
@@ -1922,7 +1956,8 @@
         }
 
         if (hit?.type === "branch") {
-          addProjectAt(point.x, hit.projectId);
+          const branch = projectById(hit.projectId);
+          addProjectAt(point.x, actionAtTime(branch, xTime(point.x))?.id || null);
           return;
         }
 
@@ -1980,7 +2015,7 @@
 
         if (hover?.type === "branch" || hover?.type === "main-add") canvas.style.cursor = "copy";
         else if (hover?.type === "handle") canvas.style.cursor = "grab";
-        else if (hover?.field || hover?.type === "project" || hover?.type === "main-label") canvas.style.cursor = "pointer";
+        else if (hover?.field || hover?.type === "action" || hover?.type === "project" || hover?.type === "main-label") canvas.style.cursor = "pointer";
         else canvas.style.cursor = "default";
         positionCanvasTooltip(point, hover);
         draw();
@@ -2021,36 +2056,45 @@
         return depth;
       }
 
-      function nextProjectDefaults(parentId = null) {
+      function nextProjectDefaults(parentActionId = null) {
         const palette = ["#6b3bd1", "#e0567a", "#1590c8", "#1b9d72", "#d69316"];
         const index = state.projects.length;
-        const parent = projectById(parentId);
+        const parent = branchForAction(parentActionId);
+        const parentAction = actionById(parentActionId);
         const siblings = parent
           ? state.projects.filter(branch => branch.parentId === parent.id)
           : [];
         const color = parent
-          ? ActionGraph.deriveChildColor(parent.color, siblings.length, branchDepth(parent) + 1)
+          ? ActionGraph.deriveChildColor(parentAction?.color || parent.color, siblings.length, branchDepth(parent) + 1)
           : palette[index % palette.length];
         const bounds = parent ? { min: parent.start, max: branchEnd(parent) } : { min: 0, max: state.duration };
         const range = bounds.max - bounds.min;
         const start = roundHalf(parent ? bounds.min + range * .18 : Math.min(state.duration - 3, 1 + (index % 5) * 1.4));
+        const actionId = uid("action");
+        const action = {
+          id: actionId, name: "Нова гілка", result: "Результат", color,
+          progress: 0, status: "active", parentActionId: parentAction?.id || null,
+          start, end: null, lane: -1, mergeTargetId: null
+        };
         const project = {
-          id: uid("branch"), name: "Нова гілка", result: "Результат",
+          id: actionId, name: action.name, result: action.result,
+          parentActionId: parentAction?.id || null,
           parentId: parent?.id || null, mergeTargetId: parent?.id || null,
           color, lane: -1,
-          start, end: null
+          start, end: null, actions: [action]
         };
         project.lane = chooseLane(project.start, branchEnd(project), project.parentId);
+        action.lane = project.lane;
         return project;
       }
 
       function addProject() {
         const project = nextProjectDefaults();
         state.projects.push(project);
-        select({ type: "project", projectId: project.id });
+        select({ type: "action", projectId: project.id, actionId: project.actions[0].id });
         commitChange();
         showToast("Додано кореневу гілку");
-        requestAnimationFrame(() => startInlineEdit({ type: "project", projectId: project.id, field: "name" }));
+        requestAnimationFrame(() => startInlineEdit({ type: "action", projectId: project.id, actionId: project.actions[0].id, field: "name" }));
       }
 
       function chooseLane(start, end, parentId = null, excludeId = null) {
@@ -2071,61 +2115,79 @@
           .sort((a, b) => a.score - b.score)[0].lane;
       }
 
-      function addProjectAt(pointerX, parentId = null) {
-        const project = nextProjectDefaults(parentId);
+      function addProjectAt(pointerX, parentActionId = null) {
+        const project = nextProjectDefaults(parentActionId);
         const { source } = connectionLimits(project);
         let start = Math.round(xTime(pointerX) * 2) / 2;
         start = clamp(start, source.min, Math.max(source.min, Math.min(source.max - .25, state.duration - .5)));
         project.start = start;
         project.end = null;
-        project.lane = chooseLane(project.start, branchEnd(project), parentId);
+        project.actions[0].start = start;
+        project.lane = chooseLane(project.start, branchEnd(project), project.parentId);
+        project.actions[0].lane = project.lane;
         state.projects.push(project);
-        select({ type: "project", projectId: project.id });
+        select({ type: "action", projectId: project.id, actionId: project.actions[0].id });
         commitChange();
-        showToast(parentId ? "Підгілку додано" : "Гілку додано на main");
-        requestAnimationFrame(() => startInlineEdit({ type: "project", projectId: project.id, field: "name" }));
+        showToast(parentActionId ? "Підгілку додано" : "Гілку додано на main");
+        requestAnimationFrame(() => startInlineEdit({ type: "action", projectId: project.id, actionId: project.actions[0].id, field: "name" }));
       }
 
       function addChildBranch(projectId = selected?.projectId) {
         const parent = projectById(projectId);
         if (!parent) return;
-        const at = parent.start + (branchEnd(parent) - parent.start) * .22;
-        addProjectAt(timeX(at), parent.id);
+        const parentAction = selectedAction() || parent.actions?.at(-1);
+        const at = parentAction?.start ?? parent.start + (branchEnd(parent) - parent.start) * .22;
+        addProjectAt(timeX(at), parentAction?.id || null);
       }
 
-      async function addNextAction(actionId = selected?.projectId) {
-        const current = projectById(actionId);
-        if (!current) return;
-        const next = nextProjectDefaults(current.parentId || null);
-        next.name = "Наступний екшен";
-        next.result = "Результат";
-        next.start = clamp(roundHalf(current.start + 1.5), 0, Math.max(0, state.duration - .5));
-        next.end = null;
-        next.lane = chooseLane(next.start, branchEnd(next), next.parentId);
-        state.projects.push(next);
-        try {
-          graph = GraphProjections.applyBranches(graph, state);
-          ActionGraph.addRelation(graph, {
-            type: "sequence",
-            from: current.id,
-            to: next.id,
-            order: graph.relations.filter(relation => relation.type === "sequence").length
-          });
-          graph = await WorkspaceStore.saveGraph(graph);
-          state = normalizeState(GraphProjections.branches(graph));
-          select({ type: "project", projectId: next.id });
-          showToast("Наступний екшен додано");
-          requestAnimationFrame(() => startInlineEdit({ type: "project", projectId: next.id, field: "name" }));
-        } catch (error) {
-          graph = await WorkspaceStore.loadGraph();
-          state = normalizeState(GraphProjections.branches(graph));
-          select({ type: "project", projectId: current.id });
-          showToast(error.message || "Нелогічний зв’язок");
-        }
+      function addNextAction(projectId = selected?.projectId) {
+        const branch = projectById(projectId);
+        if (!branch?.actions?.length) return;
+        const current = selectedAction() || branch.actions.at(-1);
+        const currentIndex = Math.max(0, branch.actions.findIndex(action => action.id === current.id));
+        const following = branch.actions[currentIndex + 1] || null;
+        const start = following
+          ? roundHalf(current.start + Math.max(.25, (following.start - current.start) / 2))
+          : clamp(roundHalf(Math.max(current.start + 1.5, branch.start + branch.actions.length * .8)), branch.start, Math.max(branch.start, state.duration - .25));
+        const next = {
+          id: uid("action"), name: "Наступний екшен", result: "Результат",
+          color: current.color || branch.color, progress: 0, status: "active",
+          parentActionId: current.parentActionId || null,
+          start, end: null, lane: branch.lane, mergeTargetId: null
+        };
+        branch.actions.splice(currentIndex + 1, 0, next);
+        if (!following) branch.end = null;
+        select({ type: "action", projectId: branch.id, actionId: next.id });
+        commitChange();
+        showToast("Action додано в цю послідовність");
+        requestAnimationFrame(() => startInlineEdit({ type: "action", projectId: branch.id, actionId: next.id, field: "name" }));
       }
 
       function removeSelected() {
         if (!selected) return;
+        const branch = projectById(selected.projectId);
+        const action = selectedAction();
+        if (branch && action && branch.actions.length > 1) {
+          const dependentBranchIds = new Set(
+            state.projects.filter(item => item.parentActionId === action.id).flatMap(item => [...descendantIds(item.id, true)])
+          );
+          state.projects = state.projects.filter(item => !dependentBranchIds.has(item.id));
+          const previousBranchId = branch.id;
+          branch.actions = branch.actions.filter(item => item.id !== action.id);
+          branch.id = branch.actions[0].id;
+          branch.name = branch.actions[0].name;
+          branch.result = branch.actions[0].result;
+          branch.color = branch.actions[0].color;
+          branch.start = branch.actions[0].start;
+          state.projects.forEach(item => {
+            if (item.parentId === previousBranchId) item.parentId = branch.id;
+            if (item.mergeTargetId === previousBranchId) item.mergeTargetId = branch.id;
+          });
+          select({ type: "action", projectId: branch.id, actionId: branch.actions[0].id });
+          commitChange();
+          showToast("Action видалено з послідовності");
+          return;
+        }
         const removed = descendantIds(selected.projectId, true);
         state.projects = state.projects.filter(branch => !removed.has(branch.id));
         state.projects.forEach(branch => {
@@ -2194,12 +2256,20 @@
 
       bindTextInput(ui.projectName, value => {
         const project = projectById(selected?.projectId);
-        if (project) project.name = value || "Без назви";
+        const action = selectedAction();
+        if (project && action) {
+          action.name = value || "Без назви";
+          if (project.actions[0].id === action.id) project.name = action.name;
+        }
       });
 
       bindTextInput(ui.projectResult, value => {
         const project = projectById(selected?.projectId);
-        if (project) project.result = value || "Результат";
+        const action = selectedAction();
+        if (project && action) {
+          action.result = value || "Результат";
+          if (project.actions[0].id === action.id) project.result = action.result;
+        }
       });
 
       ui.projectParent.addEventListener("change", () => {
@@ -2207,6 +2277,8 @@
         if (!project) return;
         project.parentId = ui.projectParent.value || null;
         const parent = projectById(project.parentId);
+        project.parentActionId = parent?.actions?.at(-1)?.id || null;
+        project.actions.forEach(action => { action.parentActionId = project.parentActionId; });
         if (parent) {
           const siblings = state.projects.filter(branch =>
             branch.parentId === parent.id && branch.id !== project.id
@@ -2236,8 +2308,10 @@
 
       ui.projectColor.addEventListener("input", () => {
         const project = projectById(selected?.projectId);
+        const action = selectedAction();
         if (project) {
-          project.color = ui.projectColor.value;
+          if (action) action.color = ui.projectColor.value;
+          if (!action || project.actions[0].id === action.id) project.color = ui.projectColor.value;
           commitChange();
         }
       });
@@ -2247,6 +2321,7 @@
         if (!project) return;
         const { source, span } = connectionLimits(project);
         project.start = clamp(Number(ui.projectStart.value), source.min, Math.min(source.max, branchEnd(project) - span));
+        if (project.actions[0]) project.actions[0].start = project.start;
         ui.projectStart.value = project.start;
         constrainConnectedBranches(project.id);
         refreshInspector();
@@ -2258,6 +2333,7 @@
         if (!project) return;
         if (ui.projectEnd.value === "") {
           project.end = null;
+          if (project.actions.length) project.actions.at(-1).end = null;
           constrainConnectedBranches(project.id);
           refreshInspector();
           commitChange();
@@ -2265,6 +2341,7 @@
         }
         const { target, span } = connectionLimits(project);
         project.end = clamp(Number(ui.projectEnd.value), Math.max(target.min, project.start + span), target.max);
+        if (project.actions.length) project.actions.at(-1).end = project.end;
         ui.projectEnd.value = project.end;
         constrainConnectedBranches(project.id);
         refreshInspector();
@@ -2273,7 +2350,7 @@
 
       bindTextInput(ui.timelineLabel, value => {
         state.timelineLabel = value || "Мій час — main";
-        if (selected && (selected.type === "project" || selected.type === "handle")) refreshInspector();
+        if (selected && (selected.type === "action" || selected.type === "project" || selected.type === "handle")) refreshInspector();
       });
 
       ui.duration.addEventListener("change", () => {

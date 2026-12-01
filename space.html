@@ -236,7 +236,7 @@
       const graph = await WorkspaceStore.loadGraph();
       const workspace = GraphProjections.workspace(graph);
       const branchState = GraphProjections.branches(graph);
-      const branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+      const branchById = GraphProjections.branchIndex(branchState);
 
       let cssWidth = 1;
       let cssHeight = 1;

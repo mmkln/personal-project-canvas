@@ -12,7 +12,7 @@
   let graph = await WorkspaceStore.loadGraph({ duration: 12, timelineLabel: "Мій простір" });
   let workspace = GraphProjections.workspace(graph);
   let branchState = GraphProjections.branches(graph);
-  let branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+  let branchById = GraphProjections.branchIndex(branchState);
   let layout = null;
   let itemById = new Map();
   let nodeById = new Map();
@@ -409,7 +409,7 @@
       }
       workspace = GraphProjections.workspace(graph);
       branchState = GraphProjections.branches(graph);
-      branchById = new Map(branchState.branches.map(branch => [branch.id, branch]));
+      branchById = GraphProjections.branchIndex(branchState);
       if (selectedId && !branchById.has(selectedId)) selectedId = null;
       rebuildScene();
       updateInspector();
