@@ -1091,6 +1091,39 @@
         ctx.restore();
       }
 
+      function actionInitials(name) {
+        const words = String(name || "A").trim().split(/\s+/).filter(Boolean);
+        if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+        return `${words[0][0]}${words[1][0]}`.toUpperCase();
+      }
+
+      function actionNode(x, y, action, selectedRing = false) {
+        const color = action?.color || "#6e5ce6";
+        ctx.save();
+        if (selectedRing) {
+          ctx.beginPath();
+          ctx.arc(x, y, 14, 0, Math.PI * 2);
+          ctx.fillStyle = `${color}33`;
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = color;
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, 9.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#fff";
+        ctx.stroke();
+        ctx.fillStyle = "#fff";
+        ctx.font = "750 7.5px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(actionInitials(action?.name), x, y + .5);
+        ctx.restore();
+      }
+
       function openHead(x, y, color, selectedRing = false) {
         ctx.save();
         ctx.beginPath();
@@ -1307,16 +1340,13 @@
       function gitEdgeCommand(x0, y0, x1, y1) {
         if (Math.abs(y1 - y0) < .5) return { op: "L", x: x1, y: y1 };
         const dx = x1 - x0;
-        const shoulder = dx >= 24
-          ? Math.min(52, Math.max(12, dx * .42))
-          : Math.max(10, Math.abs(dx) * .5);
-        const firstControlX = dx >= 24 ? x0 + shoulder : x0 + shoulder;
-        const secondControlX = dx >= 24 ? x1 - shoulder : x0 + shoulder;
+        const direction = dx < 0 ? -1 : 1;
+        const shoulder = Math.max(7, Math.abs(dx) * .48);
         return {
           op: "C",
-          c1x: firstControlX,
+          c1x: x0 + shoulder * direction,
           c1y: y0,
-          c2x: secondControlX,
+          c2x: x1 - shoulder * direction,
           c2y: y1,
           x: x1,
           y: y1
@@ -1445,16 +1475,12 @@
         if (isSelected) {
           traceCommands(rendered.commands);
           ctx.strokeStyle = `${project.color}22`;
-          ctx.lineWidth = 11;
+          ctx.lineWidth = 8;
           ctx.stroke();
         }
         traceCommands(rendered.commands);
-        ctx.strokeStyle = "#fff";
-        ctx.lineWidth = 7;
-        ctx.stroke();
-        traceCommands(rendered.commands);
         ctx.strokeStyle = project.color;
-        ctx.lineWidth = isSelected ? 4.2 : 3.2;
+        ctx.lineWidth = 2.5;
         ctx.stroke();
         ctx.restore();
       }
@@ -1480,7 +1506,7 @@
         (project.actions || [project]).forEach((action, index) => {
           const point = rendered.actionPoints.get(action.id) || { x: timeX(action.start), y: railY };
           const actionSelected = selected?.actionId === action.id || (!selected?.actionId && selected?.projectId === project.id && index === 0);
-          circle(point.x, point.y, 4.8, action.color || project.color, actionSelected);
+          actionNode(point.x, point.y, action, actionSelected);
 
           const displayName = action.name.length > 28 ? `${action.name.slice(0, 27)}…` : action.name;
           ctx.font = nameFont;
@@ -1509,10 +1535,11 @@
           ctx.strokeStyle = `${actionColor}55`;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(point.x, point.y + outerDirection * 7);
+          ctx.moveTo(point.x, point.y + outerDirection * 12);
           ctx.lineTo(point.x, badgeY - outerDirection * 12);
           ctx.stroke();
           ctx.restore();
+          geometry.hits.push({ type: "action", projectId: project.id, actionId: action.id, x: point.x, y: point.y, radius: 16 });
           geometry.hits.push({ type: "action", projectId: project.id, actionId: action.id, field: "name", rect: nameBox, x: point.x, y: point.y });
         });
 
